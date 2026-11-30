@@ -836,6 +836,9 @@ def _savings_dip_alerts() -> None:
                         if st and not st.get("stale") and st.get("pct_off_52w_high") is not None}
                 cash = sum(h["value"] for a in summary["accounts"] if not a.get("read_only")
                            for h in a["holdings"] if h.get("asset_class") == "cash")
+                cash_hers = sum(h["value"] for a in summary["accounts"] if not a.get("read_only")
+                                and a.get("owner") == "spouse" for h in a["holdings"]
+                                if h.get("asset_class") == "cash")
                 last = {}
                 for s in dips:
                     raw = get_user_setting(db, f"savings_dip_alert_{s}", "", uid)
@@ -843,7 +846,8 @@ def _savings_dip_alerts() -> None:
                         last[s] = date.fromisoformat(raw) if raw else None
                     except ValueError:
                         last[s] = None
-                msg, mentioned = savings.dip_alert_text(dips, summary["by_theme"]["tech_pct"], cash, today, last)
+                msg, mentioned = savings.dip_alert_text(dips, summary["by_theme"]["tech_pct"], cash, today, last,
+                                                        cash_hers=cash_hers)
                 if msg:
                     tg.send_sync(msg, level="INFO")
                     for s in mentioned:

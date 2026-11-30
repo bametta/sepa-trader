@@ -223,6 +223,20 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(default["target_source"], "age-based default")
         self.assertIn("VTI", default["target"])
 
+    def test_trade_plan_for_her_account_counts_his_holdings_and_labels_her_account(self):
+        cash = lambda v: {"id": 9, "symbol": None, "name": "Cash", "quantity": None, "manual_value": v,
+                          "asset_class": "cash", "illiquid": False, "as_of": date.today()}
+        mine = self.acct(1, "roth_ira", [self.held("BND", 100)])                       # $7,000 of bonds
+        hers = {**self.acct(2, "roth_ira", [self.held("VTI", 10), cash(1000.0)]), "owner": "spouse", "provider": "E*TRADE"}
+        self.patched([mine, hers], {"VTI": 300.0, "VXUS": 70.0, "BND": 70.0})
+        plan = self.svc.trade_plan(MagicMock(), 1, [2], "cash_only", "VTI:50, VXUS:25, BND:25")
+        self.assertEqual([a["name"] for a in plan["accounts"]], ["E*TRADE · PCRA 2 (hers)"])      # only the picked one
+        bought = {t["symbol"] for a in plan["accounts"] for t in a["trades"] if t["side"] == "buy"}
+        self.assertNotIn("BND", bought)                                                 # his bonds already cover the target
+        self.assertTrue(bought)
+        with self.assertRaises(ValueError):                                             # picking a non-existent account
+            self.svc.trade_plan(MagicMock(), 1, [77], "cash_only", "VTI:100")
+
     def test_trade_plan_ignores_taxable_accounts_and_needs_a_target(self):
         self.patched([self.acct(1, "taxable", [self.held("VTI", 10)])], {"VTI": 250.0, "BND": 70.0})
         with self.assertRaises(ValueError):

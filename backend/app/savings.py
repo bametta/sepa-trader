@@ -412,7 +412,8 @@ def month_end_reminder(accounts: list[dict], today: date | None = None, min_cash
         cash = sum(float(h.get("manual_value") or 0.0) for h in a.get("holdings", [])
                    if h.get("asset_class") == "cash")
         if cash >= min_cash:
-            lines.append(f"- {a['provider']} / {a['name']}: ${cash:,.0f}")
+            who = " (hers)" if a.get("owner") == "spouse" else ""
+            lines.append(f"- {a['provider']} / {a['name']}{who}: ${cash:,.0f}")
             total += cash
     if not lines:
         return None
@@ -421,7 +422,8 @@ def month_end_reminder(accounts: list[dict], today: date | None = None, min_cash
 
 
 def dip_alert_text(dips: dict, tech_pct: float, cash: float, today: date, last_alerted: dict | None = None,
-                   hard: float = 0.40, threshold: float = 0.10, cooldown_days: int = 7) -> tuple[str | None, list[str]]:
+                   hard: float = 0.40, threshold: float = 0.10, cooldown_days: int = 7,
+                   cash_hers: float = 0.0) -> tuple[str | None, list[str]]:
     """Mid-month nudge: a tech fund is in a dip AND the trade helper would allow buying it (tech share under the hard
     ceiling). Each fund is mentioned at most once per `cooldown_days`. Returns (message, funds mentioned)."""
     if tech_pct >= hard or cash <= 0:
@@ -434,7 +436,8 @@ def dip_alert_text(dips: dict, tech_pct: float, cash: float, today: date, last_a
         return None, []
     funds = ", ".join(f"{s} ({-dips[s]:.0%} below its 52-week high)" for s in fresh)
     return (f"Dip watch: {funds}. Tech funds are {tech_pct:.0%} of everything you track (the helper allows dip buys "
-            f"up to {hard:.0%}, using at most 25% of the run's cash) and ${cash:,.0f} is sitting in your accounts. "
+            f"up to {hard:.0%}, using at most 25% of the run's cash) and ${cash:,.0f} is sitting in your accounts"
+            + (f" (${cash_hers:,.0f} of it in her accounts)" if cash_hers > 0 else "") + ". "
             "A dip can keep falling. Run the trade helper if you want to act."), fresh
 
 

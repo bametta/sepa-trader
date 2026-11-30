@@ -446,7 +446,8 @@ function TradeHelper({ accounts }) {
           <label key={a.id} className="flex items-center gap-2 text-slate-300">
             <input type="checkbox" checked={ids.includes(a.id)}
                    onChange={e => setPicked(e.target.checked ? [...ids, a.id] : ids.filter(i => i !== a.id))} />
-            {a.provider} · {a.name} <span className="text-slate-500">({a.tax === 'roth' ? 'Roth' : 'pre-tax'}, {usd0(a.value)})</span>
+            {a.provider} · {a.name}{a.owner === 'spouse' && <span className="text-indigo-300"> (hers)</span>}{' '}
+            <span className="text-slate-500">({a.tax === 'roth' ? 'Roth' : 'pre-tax'}, {usd0(a.value)})</span>
           </label>
         ))}
       </div>

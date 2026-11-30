@@ -107,7 +107,8 @@ def _assign_targets(accounts, target_dollars, capacity):
 def plan_trades(accounts: list[dict], prices: dict, target: dict, mode: str = "cash_only",
                 min_trade: float = 25.0, drift_threshold: float = 0.03, outside_total: float = 0.0,
                 outside_tech: float = 0.0, tech_limit: float | None = None, dip_off_high: dict | None = None,
-                tech_hard: float = 0.40, dip_threshold: float = 0.10, dip_cash_frac: float = 0.25) -> dict:
+                tech_hard: float = 0.40, dip_threshold: float = 0.10, dip_cash_frac: float = 0.25,
+                act_ids: set | None = None) -> dict:
     """accounts: [{id, name, tax('roth'|'pre_tax'), holdings:[{symbol, quantity, value, asset_class, name}]}].
     mode 'cash_only' buys with each account's cash and never sells; 'full' also sells overweight holdings.
     Buys of tech/semiconductor/AI funds are capped so those funds stay within `tech_limit` (default 30%) of
@@ -115,7 +116,11 @@ def plan_trades(accounts: list[dict], prices: dict, target: dict, mode: str = "c
     is already in tech funds. Cash that can't go to tech goes to the other funds, or stays in cash.
     Dip allowance: a tech fund at least `dip_threshold` below its 52-week high (`dip_off_high` = {SYM: -0.15})
     may be bought above the normal cap, up to `tech_hard` of everything tracked, using at most `dip_cash_frac`
-    of the run's cash."""
+    of the run's cash.
+    act_ids: the accounts to produce trades for. The others are still part of the plan as fixed holdings (their
+    positions count toward the target and the tech limit; their cash is not used and counts as outside money), so
+    planning one spouse's account does not buy a fund the other spouse's account already holds enough of.
+    None means every account given."""
     limit = LIMITS["tech_theme_pct"] if tech_limit is None else tech_limit
     if mode not in ("cash_only", "full"):
         raise ValueError("mode must be 'cash_only' or 'full'")
@@ -133,11 +138,19 @@ def plan_trades(accounts: list[dict], prices: dict, target: dict, mode: str = "c
     total_w = sum(target.values())
     target = {s: w / total_w for s, w in target.items()}
 
-    state = {}
+    act = {a["id"] for a in accounts} if act_ids is None else {a["id"] for a in accounts} & set(act_ids)
+    if not act:
+        raise ValueError("pick at least one Roth or pre-tax retirement account")
+    state, idle_cash = {}, 0.0
     for a in accounts:
         pos, cash, ex = _split_account(a, prices)
-        excluded += ex
+        if a["id"] in act:
+            excluded += ex
+        else:                                            # a fixed holding: counted, never traded, cash not spent
+            idle_cash += cash
+            cash = 0.0
         state[a["id"]] = {"pos": pos, "cash": cash}
+    outside_total += idle_cash
     cap = {a["id"]: sum(q * prices[s] for s, q in state[a["id"]]["pos"].items()) + state[a["id"]]["cash"]
            for a in accounts}
     total = sum(cap.values())
@@ -199,6 +212,8 @@ def plan_trades(accounts: list[dict], prices: dict, target: dict, mode: str = "c
             dip_budget[0] -= over
             dip_bought[sym] = dip_bought.get(sym, 0) + 1
     for a in accounts:
+        if a["id"] not in act:
+            continue
         aid, st = a["id"], state[a["id"]]
         price = lambda s: prices[s]
         have = lambda s: st["pos"].get(s, 0.0) * prices.get(s, 0.0)
@@ -301,6 +316,10 @@ def plan_trades(accounts: list[dict], prices: dict, target: dict, mode: str = "c
                      f"tech/semiconductor/AI funds are {now:.0%} of everything you track (limit {limit:.0%}"
                      + (f", or {tech_hard:.0%} for funds in a dip" if dips else "") + "). "
                      "That cash went to your other target funds or stays in cash.")
+    fixed = [a["name"] for a in accounts if a["id"] not in act]
+    if fixed:
+        notes.append("Planned against the whole household: " + ", ".join(fixed) + " counted as fixed holdings "
+                     "(no trades there, and its cash is not used), so funds it already holds enough of are not bought again.")
     no_trades = all(not r["trades"] for r in results)
     if no_trades:
         notes.append("Nothing to do: cash is below the smallest useful trade or you're within the target.")

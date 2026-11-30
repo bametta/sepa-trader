@@ -320,18 +320,22 @@ def target_info(db, uid: int) -> dict:
 
 def trade_plan(db, uid: int, account_ids: list[int] | None, mode: str, target_text: str | None) -> dict:
     from . import savings_trades as st
-    accounts = [a for a in savings.load_accounts(db, uid) if account_ids is None or a["id"] in account_ids]
-    accounts = [a for a in accounts if savings.tax_bucket(a["account_type"]) in ("roth", "pre_tax")]
-    if not accounts:
+    loaded = savings.load_accounts(db, uid)
+    # The plan covers every Roth and pre-tax account in the household; trades are produced only for the ones you
+    # pick. The others (yours or your spouse's) count as fixed holdings, so picking one account never buys a fund
+    # another account already holds enough of.
+    accounts = [a for a in loaded if savings.tax_bucket(a["account_type"]) in ("roth", "pre_tax")]
+    act_ids = {a["id"] for a in accounts if account_ids is None or a["id"] in account_ids}
+    if not act_ids:
         raise ValueError("Pick at least one Roth or pre-tax retirement account that has holdings.")
     text = (target_text or "").strip() or saved_target_model(db, uid)
     target = st.parse_target_model(text) if text else default_target_for(db, uid)
-    everything = savings.load_accounts(db, uid)                 # for the tech limit: also count accounts not selected
+    everything = loaded                                         # for the tech limit: also count other accounts
     virtual = alpaca_account(db, uid)
     if virtual:
         everything = [virtual] + everything
-    picked = {a["id"] for a in accounts}
-    outside = [a for a in everything if a["id"] not in picked]
+    in_pool = {a["id"] for a in accounts}
+    outside = [a for a in everything if a["id"] not in in_pool]
     symbols = set(target) | {h["symbol"] for a in accounts + outside for h in a["holdings"]
                              if h.get("symbol") and h.get("quantity") is not None}
     prices = fetch_prices(symbols)
@@ -350,7 +354,8 @@ def trade_plan(db, uid: int, account_ids: list[int] | None, mode: str, target_te
             sym = (h.get("symbol") or "").upper() or None
             val, _ = savings.value_holding(h, prices.get(sym) if sym else None)
             holdings.append({**h, "symbol": sym, "value": val})
-        shaped.append({"id": a["id"], "name": f"{a['provider']} · {a['name']}",
+        who = " (hers)" if a.get("owner") == "spouse" else ""
+        shaped.append({"id": a["id"], "name": f"{a['provider']} · {a['name']}{who}",
                        "tax": savings.tax_bucket(a["account_type"]), "holdings": holdings})
     dip_off_high = {}
     try:                                             # how far each tech fund is below its 52-week high
@@ -361,7 +366,7 @@ def trade_plan(db, uid: int, account_ids: list[int] | None, mode: str, target_te
     except Exception as exc:                         # no dip data means no dip buys, never extra buying
         logger.warning("dip data unavailable: %s", exc)
     plan = st.plan_trades(shaped, prices, target, mode=mode, outside_total=outside_total, outside_tech=outside_tech,
-                          dip_off_high=dip_off_high)
+                          dip_off_high=dip_off_high, act_ids=act_ids)
     plan["dip_off_high"] = {s: round(v, 4) for s, v in dip_off_high.items()}
     plan["target_text"] = st.format_target(target)
     plan["target_source"] = "typed" if (target_text or "").strip() else ("saved" if text else "age-based default")
