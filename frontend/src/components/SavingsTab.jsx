@@ -595,9 +595,13 @@ export default function SavingsTab() {
       {q.isError && <div className="card text-sm text-red-400">{errMsg(q.error)}</div>}
       {s && (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
             <div className="card-sm"><div className="text-[10px] uppercase tracking-wider text-slate-500">Everything tracked</div>
               <div className="text-lg font-bold text-slate-100 num mt-1">{usd0(s.total)}</div></div>
+            <div className="card-sm"><div className="text-[10px] uppercase tracking-wider text-slate-500">Mine</div>
+              <div className="text-lg font-bold text-slate-100 num mt-1">{usd0(s.by_owner?.me)}</div></div>
+            <div className="card-sm"><div className="text-[10px] uppercase tracking-wider text-slate-500">Hers</div>
+              <div className="text-lg font-bold text-slate-100 num mt-1">{usd0(s.by_owner?.spouse)}</div></div>
             <div className="card-sm"><div className="text-[10px] uppercase tracking-wider text-slate-500">For retirement</div>
               <div className="text-lg font-bold text-slate-100 num mt-1">{usd0(s.retirement_total)}</div></div>
             <div className="card-sm"><div className="text-[10px] uppercase tracking-wider text-slate-500">Stocks (look-through)</div>
@@ -654,10 +658,27 @@ export default function SavingsTab() {
           <PlanCard />
           <ChangesCard />
 
+          {[['me', 'My accounts'], ['spouse', 'Her accounts']].map(([owner, title]) => {
+            const list = s.accounts.filter(a => (a.owner || 'me') === owner)
+            return (
+              <div key={owner} className="card space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="text-slate-100 font-semibold">{title}</div>
+                  <div className="text-sm text-slate-300 num">{usd0(s.by_owner?.[owner] ?? 0)}</div>
+                </div>
+                {list.length === 0 && (
+                  <div className="text-sm text-slate-500">
+                    {owner === 'me'
+                      ? 'No accounts yet. Add your 401(k), IRAs and anything else below.'
+                      : 'No accounts yet. Add her IRA, and later her 401(k) or HSA if she gets one, with "Whose account: My spouse\'s" below. Her contribution limits and catch-up are tracked separately from yours.'}
+                  </div>
+                )}
+                {list.map(a => <AccountCard key={String(a.id)} a={a} onChanged={refresh} />)}
+              </div>
+            )
+          })}
+
           <div className="card space-y-3">
-            <div className="text-slate-100 font-semibold">Accounts</div>
-            {s.accounts.length === 0 && <div className="text-sm text-slate-500">No accounts yet. Add your 401(k), IRAs and anything else below.</div>}
-            {s.accounts.map(a => <AccountCard key={String(a.id)} a={a} onChanged={refresh} />)}
             <div className="border-t border-white/[0.05] pt-3 space-y-2">
               <div className="text-[10px] uppercase tracking-wider text-slate-500">Add an account</div>
               <AddAccount onAdded={refresh} />

@@ -30,11 +30,16 @@ def fake_modules():
     sv.ACCOUNTS = []
     sv.load_accounts = lambda d, uid: sv.ACCOUNTS
 
-    def build_summary(accounts, prices, today, birth_year=None):
+    def build_summary(accounts, prices, today, birth_year=None, spouse_birth_year=None):
         CALLS["accounts_passed"] = [a["id"] for a in accounts]
-        planned = sum(a["annual_contribution"] for a in accounts if a["account_type"] == "roth_401k")
-        defs = [] if not planned else [{"provider": "Principal", "limit": 24500.0, "employee_planned": planned,
-                                        "over_by": 0.0, "room_left": 24500.0 - planned, "catch_up_label": None}]
+        CALLS["births"] = (birth_year, spouse_birth_year)
+        defs = []
+        for owner in ("me", "spouse"):                      # the limit is per person, like the real plan_deferrals
+            planned = sum(a["annual_contribution"] for a in accounts
+                          if a["account_type"] == "roth_401k" and a["owner"] == owner)
+            if planned:
+                defs.append({"provider": "Principal", "owner": owner, "limit": 24500.0, "employee_planned": planned,
+                             "over_by": 0.0, "room_left": 24500.0 - planned, "catch_up_label": None})
         return {"deferrals": defs}
     sv.build_summary = build_summary
     return db, ic, sv
@@ -89,10 +94,25 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(b["ira_me"]["room"], 6565.0)
         self.assertEqual([a["id"] for a in r["spouse_accounts"]], [3])
 
-    def test_only_your_own_accounts_count_for_your_401k_deferral(self):
-        sv_mod.ACCOUNTS.append(acct(4, "spouse", "roth_401k", 99999.0))
-        svc.build(MagicMock(), 1, TODAY)
-        self.assertEqual(CALLS["accounts_passed"], [1, 2])
+    def test_her_401k_is_a_separate_bucket_with_her_own_room(self):
+        STORE.update(spouse_birth_year="1970", wf_has_spouse="true")
+        sv_mod.ACCOUNTS.append(acct(4, "spouse", "roth_401k", 10000.0))
+        r = svc.build(MagicMock(), 1, TODAY)
+        b = {x["key"]: x for x in r["buckets"]}
+        self.assertEqual((b["k401"]["contributed"], b["k401"]["status"]), (24500.0, "full"))      # yours is untouched
+        self.assertEqual((b["k401_spouse"]["contributed"], b["k401_spouse"]["room"]), (10000.0, 14500.0))
+        self.assertEqual(CALLS["births"][1], 1970)                                                 # her catch-up age
+
+    def test_without_a_401k_for_her_the_bucket_says_how_to_add_one(self):
+        STORE.update(wf_has_spouse="true")
+        b = {x["key"]: x for x in svc.build(MagicMock(), 1, TODAY)["buckets"]}
+        self.assertEqual(b["k401_spouse"]["status"], "not_set")
+        self.assertIn("Whose account", b["k401_spouse"]["note"])
+
+    def test_her_401k_bucket_is_hidden_when_there_is_no_spouse(self):
+        sv_mod.ACCOUNTS = [acct(1, "me", "roth_401k", 24500.0)]
+        keys = [x["key"] for x in svc.build(MagicMock(), 1, TODAY)["buckets"]]
+        self.assertNotIn("k401_spouse", keys)
 
     def test_401k_maxed_through_payroll_is_full_and_next_dollar_is_the_ira(self):
         r = svc.build(MagicMock(), 1, TODAY)

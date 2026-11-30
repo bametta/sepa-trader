@@ -283,6 +283,55 @@ class DeferralTests(unittest.TestCase):
         self.assertEqual(sv.validate_account("P", "n", "401k", 100, "employer")["contribution_source"], "employer")
 
 
+class TwoPersonTests(unittest.TestCase):
+    """Her accounts are separate: her own 401(k) limit and catch-up age, and her own total."""
+
+    def roth401k(self, owner, aid, annual=0, max_deferral=True, provider="Her Employer"):
+        a = pcra(f"{owner} Roth", "roth_401k", annual, "employee", val=1000.0, aid=aid)
+        a.update(owner=owner, provider=provider, max_deferral=max_deferral)
+        return a
+
+    def test_each_person_has_their_own_deferral_limit_and_catch_up(self):
+        s = sv.build_summary([self.roth401k("me", 1, provider="Mine"), self.roth401k("spouse", 2)], {}, TODAY,
+                             birth_year=1990, spouse_birth_year=1970)            # you: 36, she: 56 in 2026
+        by = {d["owner"]: d for d in s["deferrals"]}
+        self.assertEqual(by["me"]["limit"], 24500)
+        self.assertEqual(by["spouse"]["limit"], 24500 + 8000)                    # 50+ catch-up applies to her only
+        amounts = {a["owner"]: a["annual_contribution"] for a in s["accounts"]}
+        self.assertEqual(amounts, {"me": 24500, "spouse": 32500})
+
+    def test_two_people_in_one_plan_do_not_share_a_limit(self):
+        s = sv.build_summary([self.roth401k("me", 1, 20000, False, "Same Co"),
+                              self.roth401k("spouse", 2, 20000, False, "Same Co")], {}, TODAY, birth_year=1990)
+        self.assertEqual(len(s["deferrals"]), 2)
+        self.assertTrue(all(d["over_by"] == 0 for d in s["deferrals"]))
+
+    def test_over_limit_warning_names_whose_it_is(self):
+        s = sv.build_summary([self.roth401k("spouse", 2, 30000, False)], {}, TODAY, birth_year=1990,
+                             spouse_birth_year=1995)
+        w = [x for x in s["warnings"] if x["code"] == "DEFERRAL_OVER_LIMIT"]
+        self.assertEqual(len(w), 1)
+        self.assertIn("her planned", w[0]["detail"])
+
+    def test_totals_are_split_by_owner(self):
+        mine = acct("Fidelity", "roth_ira", [hold("c", val=3000, cls="cash")], aid=1)
+        hers = acct("E*TRADE", "roth_ira", [hold("c", val=1200, cls="cash")], aid=2)
+        mine["owner"], hers["owner"] = "me", "spouse"
+        s = sv.build_summary([mine, hers], {}, TODAY)
+        self.assertEqual(s["by_owner"], {"me": 3000.0, "spouse": 1200.0})
+        self.assertEqual(s["total"], 4200.0)
+        self.assertEqual({a["name"]: a["owner"] for a in s["accounts"]}, {mine["name"]: "me", hers["name"]: "spouse"})
+
+    def test_accounts_without_an_owner_count_as_mine(self):
+        s = sv.build_summary([acct("Fidelity", "roth_ira", [hold("c", val=500, cls="cash")])], {}, TODAY)
+        self.assertEqual(s["by_owner"], {"me": 500.0, "spouse": 0.0})
+
+    def test_owner_is_validated(self):
+        self.assertEqual(sv.validate_account("P", "n", "roth_ira", 0, "employee", False, "spouse")["owner"], "spouse")
+        with self.assertRaises(ValueError):
+            sv.validate_account("P", "n", "roth_ira", 0, "employee", False, "neighbour")
+
+
 class MaxDeferralTests(unittest.TestCase):
     """'Max the IRS limit every year' follows the limit (with catch-up) instead of a typed amount."""
 
