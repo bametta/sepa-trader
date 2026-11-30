@@ -206,6 +206,17 @@ class OwnerTests(unittest.TestCase):
             ic.add_contribution(bad, 1, 100, date(2026, 2, 1), 2026, today=date(2026, 3, 1), owner="neighbour")
         bad.execute.assert_not_called()
 
+    def test_contribution_owner_finds_whose_entry_it_is_and_only_for_this_user(self):
+        db = MagicMock()
+        db.execute.return_value.scalar.return_value = "spouse"
+        self.assertEqual(ic.contribution_owner(db, 1, 7), "spouse")
+        self.assertEqual(db.execute.call_args[0][1], {"id": 7, "u": 1})
+        self.assertIn("user_id = :u", str(db.execute.call_args[0][0]))
+        db.execute.return_value.scalar.return_value = None                     # not found / someone else's entry
+        self.assertIsNone(ic.contribution_owner(db, 1, 8))
+        db.execute.return_value.scalar.return_value = "neighbour"              # never trust a bad stored value
+        self.assertIsNone(ic.contribution_owner(db, 1, 9))
+
     def test_list_filters_by_owner(self):
         db = MagicMock()
         db.execute.return_value.fetchall.return_value = []

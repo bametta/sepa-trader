@@ -178,6 +178,13 @@ def add_contribution(db, uid: int, amount: float, contributed_on: date, tax_year
     return row
 
 
+def contribution_owner(db, uid: int, cid: int) -> str | None:
+    """Whose ledger an entry belongs to ('me' or 'spouse'), or None if it isn't this user's entry."""
+    owner = db.execute(text("SELECT owner FROM ira_contributions WHERE id = :id AND user_id = :u"),
+                       {"id": cid, "u": uid}).scalar()
+    return owner if owner in OWNERS else None
+
+
 def delete_contribution(db, uid: int, cid: int) -> bool:
     n = db.execute(text("DELETE FROM ira_contributions WHERE id = :id AND user_id = :u"),
                    {"id": cid, "u": uid}).rowcount
