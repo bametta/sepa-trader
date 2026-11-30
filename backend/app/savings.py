@@ -108,11 +108,14 @@ def holdings_to_csv(holdings: list[dict]) -> str:
 
 
 CONTRIBUTION_SOURCES = ("employee", "employer")
+OWNERS = ("me", "spouse")            # whose account it is; contribution limits are per person
 
 
 def validate_account(provider: str, name: str, account_type: str, annual_contribution,
-                     contribution_source="employee", max_deferral=False) -> dict:
+                     contribution_source="employee", max_deferral=False, owner="me") -> dict:
     provider, name = (provider or "").strip(), (name or "").strip()
+    if owner not in OWNERS:
+        raise ValueError(f"owner must be one of: {', '.join(OWNERS)}")
     if not (1 <= len(provider) <= 60) or not (1 <= len(name) <= 100):
         raise ValueError("provider (1-60 chars) and name (1-100 chars) are required")
     if account_type not in ACCOUNT_TYPES:
@@ -128,7 +131,7 @@ def validate_account(provider: str, name: str, account_type: str, annual_contrib
     if max_deferral and not (account_type in K401_TYPES and contribution_source == "employee"):
         raise ValueError("only your own 401(k) or Roth 401(k) account can follow the IRS deferral limit")
     return {"provider": provider, "name": name, "account_type": account_type, "annual_contribution": contrib,
-            "contribution_source": contribution_source, "max_deferral": bool(max_deferral)}
+            "contribution_source": contribution_source, "max_deferral": bool(max_deferral), "owner": owner}
 
 
 def retirement_need(spend: float, va: float, ss: float, other: float, claim_age: int, retire_age: int,
@@ -296,7 +299,7 @@ def build_summary(accounts: list[dict], prices: dict, today: date | None = None,
             "id": a["id"], "provider": a["provider"], "name": a["name"], "account_type": a["account_type"],
             "tax": tax_bucket(a["account_type"]), "retirement": a.get("retirement", True),
             "annual_contribution": contrib, "contribution_source": source, "max_deferral": max_def,
-            "read_only": bool(a.get("read_only")),
+            "read_only": bool(a.get("read_only")), "owner": a.get("owner", "me"),
             "value": round(acct_value, 2), "holdings": sorted(rows, key=lambda r: -r["value"]),
         })
 
@@ -439,7 +442,7 @@ def _holding_row(r) -> dict:
 def load_accounts(db, uid: int) -> list[dict]:
     accts = db.execute(
         text("""SELECT id, provider, name, account_type, annual_contribution, retirement, notes, contribution_source,
-                       max_deferral
+                       max_deferral, owner
                 FROM savings_accounts WHERE user_id = :u AND is_active ORDER BY provider, name"""),
         {"u": uid}).fetchall()
     ids = [a[0] for a in accts]
@@ -451,44 +454,44 @@ def load_accounts(db, uid: int) -> list[dict]:
             holds[r[1]].append(_holding_row(r))
     return [{"id": a[0], "provider": a[1], "name": a[2], "account_type": a[3],
              "annual_contribution": float(a[4] or 0), "retirement": bool(a[5]), "notes": a[6] or "",
-             "contribution_source": a[7] or "employee", "max_deferral": bool(a[8]),
+             "contribution_source": a[7] or "employee", "max_deferral": bool(a[8]), "owner": a[9] or "me",
              "holdings": holds[a[0]]} for a in accts]
 
 
 def create_account(db, uid: int, provider, name, account_type, annual_contribution=0, retirement=True, notes="",
-                   contribution_source="employee", max_deferral=False) -> int:
-    v = validate_account(provider, name, account_type, annual_contribution, contribution_source, max_deferral)
+                   contribution_source="employee", max_deferral=False, owner="me") -> int:
+    v = validate_account(provider, name, account_type, annual_contribution, contribution_source, max_deferral, owner)
     new_id = db.execute(
         text("""INSERT INTO savings_accounts
                 (user_id, provider, name, account_type, annual_contribution, contribution_source, max_deferral,
-                 retirement, notes)
-                VALUES (:u, :p, :n, :t, :c, :s, :md, :r, :no) RETURNING id"""),
+                 retirement, notes, owner)
+                VALUES (:u, :p, :n, :t, :c, :s, :md, :r, :no, :ow) RETURNING id"""),
         {"u": uid, "p": v["provider"], "n": v["name"], "t": v["account_type"], "c": v["annual_contribution"],
          "s": v["contribution_source"], "md": v["max_deferral"], "r": bool(retirement),
-         "no": (notes or "")[:500]}).scalar()
+         "no": (notes or "")[:500], "ow": v["owner"]}).scalar()
     db.commit()
     return new_id
 
 
 def update_account(db, uid: int, account_id: int, **fields) -> bool:
     cur = db.execute(text("""SELECT provider, name, account_type, annual_contribution, retirement, notes,
-                                    contribution_source, max_deferral
+                                    contribution_source, max_deferral, owner
                              FROM savings_accounts WHERE id = :id AND user_id = :u AND is_active"""),
                      {"id": account_id, "u": uid}).fetchone()
     if not cur:
         return False
     merged = {"provider": cur[0], "name": cur[1], "account_type": cur[2], "annual_contribution": cur[3],
               "retirement": cur[4], "notes": cur[5] or "", "contribution_source": cur[6] or "employee",
-              "max_deferral": bool(cur[7])}
+              "max_deferral": bool(cur[7]), "owner": cur[8] or "me"}
     merged.update({k: v for k, v in fields.items() if v is not None})
     v = validate_account(merged["provider"], merged["name"], merged["account_type"], merged["annual_contribution"],
-                         merged["contribution_source"], merged["max_deferral"])
+                         merged["contribution_source"], merged["max_deferral"], merged["owner"])
     db.execute(text("""UPDATE savings_accounts SET provider=:p, name=:n, account_type=:t, annual_contribution=:c,
-                       contribution_source=:s, max_deferral=:md, retirement=:r, notes=:no
+                       contribution_source=:s, max_deferral=:md, retirement=:r, notes=:no, owner=:ow
                        WHERE id = :id AND user_id = :u"""),
                {"p": v["provider"], "n": v["name"], "t": v["account_type"], "c": v["annual_contribution"],
                 "s": v["contribution_source"], "md": v["max_deferral"], "r": bool(merged["retirement"]),
-                "no": str(merged["notes"])[:500], "id": account_id, "u": uid})
+                "no": str(merged["notes"])[:500], "ow": v["owner"], "id": account_id, "u": uid})
     db.commit()
     return True
 

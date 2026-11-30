@@ -170,3 +170,5 @@ export const runTradePlan = (body) => api.post('/savings/trade-plan', body, { ti
 export const updateManualValues = ({ id, updates }) =>
   api.put(`/savings/accounts/${id}/values`, { updates }).then(r => r.data)
 export const fetchTradeReview = (mode = 'paper') => api.get('/review/trades', { params: { mode }, timeout: 90000 }).then(r => r.data)
+export const fetchWaterfall = () => api.get('/waterfall').then(r => r.data)
+export const putWaterfallInputs = (body) => api.put('/waterfall/inputs', body).then(r => r.data)

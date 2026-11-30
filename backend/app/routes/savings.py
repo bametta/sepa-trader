@@ -31,6 +31,7 @@ class AccountBody(BaseModel):
     max_deferral: bool = False                 # your own 401(k): follow the IRS deferral limit each year
     retirement: bool = True
     notes: str = ""
+    owner: str = "me"                          # "me" or "spouse": contribution limits are per person
 
 
 class AccountPatch(BaseModel):
@@ -42,6 +43,7 @@ class AccountPatch(BaseModel):
     max_deferral: bool | None = None
     retirement: bool | None = None
     notes: str | None = None
+    owner: str | None = None
 
 
 class HoldingsBody(BaseModel):
@@ -75,7 +77,7 @@ def create_account(body: AccountBody, current_user: dict = Depends(get_current_u
     try:
         new_id = savings.create_account(db, current_user["id"], body.provider, body.name, body.account_type,
                                         body.annual_contribution, body.retirement, body.notes, body.contribution_source,
-                                        body.max_deferral)
+                                        body.max_deferral, body.owner)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
     return {"id": new_id}

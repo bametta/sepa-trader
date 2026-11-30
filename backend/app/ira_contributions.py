@@ -160,13 +160,19 @@ def validate(amount, contributed_on: date, tax_year: int, today: date) -> None:
         raise ValueError("prior-year contributions must be made by April 15")
 
 
+OWNERS = ("me", "spouse")
+
+
 def add_contribution(db, uid: int, amount: float, contributed_on: date, tax_year: int,
-                     note: str = "", today: date | None = None) -> int:
+                     note: str = "", today: date | None = None, owner: str = "me") -> int:
     validate(amount, contributed_on, tax_year, today or date.today())
+    if owner not in OWNERS:
+        raise ValueError("owner must be 'me' or 'spouse'")
     row = db.execute(
-        text("""INSERT INTO ira_contributions (user_id, tax_year, amount, contributed_on, note)
-                VALUES (:u, :y, :a, :d, :n) RETURNING id"""),
-        {"u": uid, "y": tax_year, "a": round(float(amount), 2), "d": contributed_on, "n": (note or "")[:200]},
+        text("""INSERT INTO ira_contributions (user_id, tax_year, amount, contributed_on, note, owner)
+                VALUES (:u, :y, :a, :d, :n, :o) RETURNING id"""),
+        {"u": uid, "y": tax_year, "a": round(float(amount), 2), "d": contributed_on, "n": (note or "")[:200],
+         "o": owner},
     ).scalar()
     db.commit()
     return row
@@ -179,15 +185,18 @@ def delete_contribution(db, uid: int, cid: int) -> bool:
     return bool(n)
 
 
-def list_contributions(db, uid: int) -> list[dict]:
+def list_contributions(db, uid: int, owner: str = "me") -> list[dict]:
     rows = db.execute(
         text("""SELECT id, tax_year, amount, contributed_on, note FROM ira_contributions
-                WHERE user_id = :u ORDER BY contributed_on DESC, id DESC"""), {"u": uid}).fetchall()
+                WHERE user_id = :u AND owner = :o ORDER BY contributed_on DESC, id DESC"""),
+        {"u": uid, "o": owner}).fetchall()
     return [{"id": r[0], "tax_year": r[1], "amount": float(r[2]), "contributed_on": r[3].isoformat(), "note": r[4] or ""}
             for r in rows]
 
 
-def summary(db, uid: int, today: date | None = None) -> dict:
+def summary(db, uid: int, today: date | None = None, owner: str = "me") -> dict:
+    """The IRA ledger and room left for one person. Income and filing status are shared (joint return); the age used
+    for the catch-up comes from the owner: 'ira_birth_year' for you, 'spouse_birth_year' for a spouse."""
     today = today or date.today()
     g = lambda k: get_user_setting(db, k, "", uid)
 
@@ -198,10 +207,10 @@ def summary(db, uid: int, today: date | None = None) -> dict:
         except (TypeError, ValueError):
             return None
 
-    birth = num(g("ira_birth_year"))
+    birth = num(g("ira_birth_year")) if owner == "me" else num(g("spouse_birth_year"))
     magi = num(g("ira_magi")) or num(g("ira_annual_income"))
     status = (g("ira_filing_status") or "").lower() or None
-    ledger = list_contributions(db, uid)
+    ledger = list_contributions(db, uid, owner)
     by_year: dict[int, float] = {}
     for c in ledger:
         by_year[c["tax_year"]] = by_year.get(c["tax_year"], 0.0) + c["amount"]

@@ -3,6 +3,7 @@
  */
 import { useState } from 'react'
 import useMarketRefresh from '../hooks/useMarketRefresh'
+import NextDollar from './NextDollar'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
 import {
   fetchSavingsSummary, fetchSavingsPlan, fetchSavingsHistory, fetchSavingsChanges, createSavingsAccount, patchSavingsAccount,
@@ -217,6 +218,7 @@ function AccountCard({ a, onChanged }) {
           <div className="text-slate-100 font-semibold">{a.provider} <span className="text-slate-500 font-normal">· {a.name}</span></div>
           <div className="text-[11px] text-slate-500">
             {TYPE_LABEL[a.account_type] || a.account_type} · {TAX_LABEL[a.tax]}
+            {a.owner === 'spouse' && ' · spouse'}
             {a.contribution_source === 'employer' && ' · employer-funded'}{!a.retirement && ' · not counted for retirement'}
           </div>
         </div>
@@ -317,7 +319,7 @@ function AccountCard({ a, onChanged }) {
 }
 
 function AddAccount({ onAdded }) {
-  const blank = { provider: '', name: '', account_type: '401k', annual_contribution: '', contribution_source: 'employee', max_deferral: false, retirement: true }
+  const blank = { provider: '', name: '', account_type: '401k', annual_contribution: '', contribution_source: 'employee', max_deferral: false, retirement: true, owner: 'me' }
   const [f, setF] = useState(blank)
   const add = useMutation(createSavingsAccount, { onSuccess: () => { setF(blank); onAdded() } })
   return (
@@ -334,6 +336,12 @@ function AddAccount({ onAdded }) {
       <label className="text-[10px] uppercase tracking-wider text-slate-500">Type
         <select className="input w-full" value={f.account_type} onChange={e => setF({ ...f, account_type: e.target.value })}>
           {TYPES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+      </label>
+      <label className="text-[10px] uppercase tracking-wider text-slate-500">Whose account
+        <select className="input w-full" value={f.owner} onChange={e => setF({ ...f, owner: e.target.value })}>
+          <option value="me">Mine</option>
+          <option value="spouse">My spouse's</option>
         </select>
       </label>
       <label className="text-[10px] uppercase tracking-wider text-slate-500">Funded by
@@ -582,6 +590,7 @@ export default function SavingsTab() {
 
   return (
     <div className="space-y-5">
+      <NextDollar />
       {q.isLoading && <div className="text-sm text-slate-500">Loading your accounts and live prices…</div>}
       {q.isError && <div className="card text-sm text-red-400">{errMsg(q.error)}</div>}
       {s && (

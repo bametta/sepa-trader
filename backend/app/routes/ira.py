@@ -186,12 +186,16 @@ class ContribBody(BaseModel):
     contributed_on: _date | None = None
     tax_year: int | None = None
     note: str = ""
+    owner: str = "me"                  # "me" or "spouse": the limit is per person
 
 
 @router.get("/contributions")
-def ira_contributions(current_user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+def ira_contributions(owner: str = "me", current_user: dict = Depends(get_current_user),
+                      db: Session = Depends(get_db)):
     from .. import ira_contributions as ic
-    return ic.summary(db, current_user["id"])
+    if owner not in ic.OWNERS:
+        raise HTTPException(400, "owner must be 'me' or 'spouse'")
+    return ic.summary(db, current_user["id"], owner=owner)
 
 
 @router.post("/contributions")
@@ -201,10 +205,10 @@ def ira_add_contribution(body: ContribBody, current_user: dict = Depends(get_cur
     uid = current_user["id"]
     on = body.contributed_on or _date.today()
     try:
-        ic.add_contribution(db, uid, body.amount, on, body.tax_year or on.year, body.note)
+        ic.add_contribution(db, uid, body.amount, on, body.tax_year or on.year, body.note, owner=body.owner)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    summary = ic.summary(db, uid)
+    summary = ic.summary(db, uid, owner=body.owner)
     over = [y for y in summary["years"] if y["excess"] > 0]
     if over:
         ira._alert("IRA contribution limit exceeded for " + ", ".join(

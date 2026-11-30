@@ -183,11 +183,59 @@ class ReminderTests(unittest.TestCase):
         SETTINGS.clear()
         SETTINGS.update(ira_birth_year="1990", ira_contribute_max="true")
         orig = ic.list_contributions
-        ic.list_contributions = lambda db, uid: []
+        ic.list_contributions = lambda db, uid, owner="me": []
         try:
             self.assertTrue(ic.summary(MagicMock(), 1, today=date(2026, 3, 1))["max_every_year"])
             SETTINGS["ira_contribute_max"] = "false"
             self.assertFalse(ic.summary(MagicMock(), 1, today=date(2026, 3, 1))["max_every_year"])
+        finally:
+            ic.list_contributions = orig
+
+
+class OwnerTests(unittest.TestCase):
+    """The IRA limit is per person: a spouse has her own ledger, and her own age for the catch-up."""
+    def test_owner_is_saved_and_validated(self):
+        db = MagicMock()
+        db.execute.return_value.scalar.return_value = 1
+        ic.add_contribution(db, 1, 100, date(2026, 2, 1), 2026, today=date(2026, 3, 1), owner="spouse")
+        self.assertEqual(db.execute.call_args[0][1]["o"], "spouse")
+        ic.add_contribution(db, 1, 100, date(2026, 2, 1), 2026, today=date(2026, 3, 1))
+        self.assertEqual(db.execute.call_args[0][1]["o"], "me")
+        bad = MagicMock()
+        with self.assertRaises(ValueError):
+            ic.add_contribution(bad, 1, 100, date(2026, 2, 1), 2026, today=date(2026, 3, 1), owner="neighbour")
+        bad.execute.assert_not_called()
+
+    def test_list_filters_by_owner(self):
+        db = MagicMock()
+        db.execute.return_value.fetchall.return_value = []
+        ic.list_contributions(db, 1, "spouse")
+        self.assertEqual(db.execute.call_args[0][1], {"u": 1, "o": "spouse"})
+        self.assertIn("owner = :o", str(db.execute.call_args[0][0]))
+
+    def test_each_person_gets_the_catch_up_from_their_own_birth_year(self):
+        SETTINGS.clear()
+        SETTINGS.update(ira_birth_year="1990", spouse_birth_year="1970")          # 36 and 56 in 2026
+        orig = ic.list_contributions
+        ic.list_contributions = lambda db, uid, owner="me": []
+        try:
+            me = ic.summary(MagicMock(), 1, today=date(2026, 3, 1), owner="me")["years"][0]
+            sp = ic.summary(MagicMock(), 1, today=date(2026, 3, 1), owner="spouse")["years"][0]
+            self.assertEqual((me["limit"], sp["limit"]), (7500.0, 7500.0 + 1100.0))
+        finally:
+            ic.list_contributions = orig
+
+    def test_the_two_ledgers_do_not_mix(self):
+        SETTINGS.clear()
+        SETTINGS.update(ira_birth_year="1990", spouse_birth_year="1990")
+        data = {"me": [{"id": 1, "tax_year": 2026, "amount": 935.0, "contributed_on": "2026-02-01", "note": ""}],
+                "spouse": []}
+        orig = ic.list_contributions
+        ic.list_contributions = lambda db, uid, owner="me": data[owner]
+        try:
+            me = ic.summary(MagicMock(), 1, today=date(2026, 3, 1), owner="me")["years"][0]
+            sp = ic.summary(MagicMock(), 1, today=date(2026, 3, 1), owner="spouse")["years"][0]
+            self.assertEqual((me["contributed"], sp["contributed"]), (935.0, 0.0))
         finally:
             ic.list_contributions = orig
 
@@ -242,7 +290,7 @@ class LedgerTests(unittest.TestCase):
                   {"id": 2, "tax_year": 2026, "amount": 500.0, "contributed_on": "2026-02-10", "note": ""},
                   {"id": 3, "tax_year": 2025, "amount": 7000.0, "contributed_on": "2025-12-01", "note": ""}]
         orig = ic.list_contributions
-        ic.list_contributions = lambda db, uid: ledger
+        ic.list_contributions = lambda db, uid, owner="me": ledger
         try:
             out = ic.summary(MagicMock(), 1, today=date(2026, 3, 1))
         finally:
