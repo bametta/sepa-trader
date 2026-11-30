@@ -169,3 +169,4 @@ export const fetchTargetModel = () => api.get('/savings/target-model').then(r =>
 export const runTradePlan = (body) => api.post('/savings/trade-plan', body, { timeout: 90000 }).then(r => r.data)
 export const updateManualValues = ({ id, updates }) =>
   api.put(`/savings/accounts/${id}/values`, { updates }).then(r => r.data)
+export const fetchTradeReview = (mode = 'paper') => api.get('/review/trades', { params: { mode }, timeout: 90000 }).then(r => r.data)
