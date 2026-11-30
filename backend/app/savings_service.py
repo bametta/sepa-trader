@@ -5,22 +5,23 @@ and the combined retirement projection. Planning aid only, not financial advice.
 import logging
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date
+from datetime import date, datetime, timezone
 
 import numpy as np
 
-from . import ira_planner, ira_stress, savings, savings_trades
+from . import ira_planner, ira_stress, price_feed, savings, savings_trades
 from .database import get_user_setting
 
 logger = logging.getLogger(__name__)
 
-_PRICE_TTL = 15 * 60
 _price_cache: dict = {}
+_last_pricing: dict = {}
 
 
 def _price_one(symbol: str) -> float | None:
+    """Yahoo price for one symbol (cached: 60 s while the market is open, 15 min otherwise)."""
     hit = _price_cache.get(symbol)
-    if hit and time.time() - hit[0] < _PRICE_TTL:
+    if hit and time.time() - hit[0] < price_feed.ttl_seconds(datetime.now(timezone.utc)):
         return hit[1]
     try:
         from .strategies import yf_client as yf
@@ -34,13 +35,42 @@ def _price_one(symbol: str) -> float | None:
     return price
 
 
+def _alpaca_latest(symbols) -> dict:
+    """{SYMBOL: (price, trade time)}: last IEX trades from Alpaca market data, using the paper-account keys from the
+    environment (market data is the same for any account). {} when no keys are configured."""
+    from .config import settings
+    key, secret = settings.alpaca_paper_key, settings.alpaca_paper_secret
+    if not key or not secret:
+        return {}
+    from alpaca.data.enums import DataFeed
+    from alpaca.data.historical import StockHistoricalDataClient
+    from alpaca.data.requests import StockLatestTradeRequest
+    client = StockHistoricalDataClient(key, secret)
+    request = StockLatestTradeRequest(symbol_or_symbols=list(symbols), feed=DataFeed.IEX)
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:                                                    # a hard time limit: never hang the page on a slow feed
+        trades = pool.submit(client.get_stock_latest_trade, request).result(timeout=8)
+    finally:
+        pool.shutdown(wait=False)
+    return {s: (t.price, t.timestamp) for s, t in trades.items()}
+
+
 def fetch_prices(symbols) -> dict:
-    syms = sorted({s.upper() for s in symbols if s})
+    """Alpaca last trades for US stocks/ETFs while the market is open (trusted only if under 10 minutes old),
+    Yahoo for everything else. See price_feed for the rules."""
+    global _last_pricing
+    syms = [s for s in symbols if s]
     if not syms:
         return {}
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        got = list(pool.map(_price_one, syms))
-    return {s: p for s, p in zip(syms, got) if p}
+
+    def yahoo_many(need):
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            got = list(pool.map(_price_one, need))
+        return {s: p for s, p in zip(need, got) if p}
+
+    prices, _last_pricing = price_feed.resolve_prices(syms, datetime.now(timezone.utc), _price_cache,
+                                                      _alpaca_latest, yahoo_many)
+    return prices
 
 
 def alpaca_account(db, uid: int) -> dict | None:
@@ -99,6 +129,7 @@ def get_state(db, uid: int, record: bool = True) -> dict:
     for a, src in zip(summary["accounts"], accounts):          # carry notes for the editor
         a["notes"] = src.get("notes", "")
     summary["lookthrough"] = lookthrough_concentration(summary)
+    summary["pricing"] = dict(_last_pricing)                   # where prices came from and how fresh they are
     if record and summary["total"] > 0:
         try:
             savings.record_snapshot(db, uid, summary)
