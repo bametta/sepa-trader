@@ -47,10 +47,23 @@ def _ira_bucket(key, name, owner, priority, y: dict | None) -> dict:
                    status=status, note=note, deadline=y["deadline"], monthly=y.get("monthly_to_fill_by_deadline"))
 
 
+def _k401_bucket(key, name, owner, priority, k: dict | None, missing_note: str) -> dict:
+    if k is None:
+        return _bucket(key, name, owner, priority, status="not_set", note=missing_note)
+    room = max(0.0, k["limit"] - k["employee_planned"])
+    over = k.get("over_by", 0) > 0
+    note = "Planned amount, not year-to-date. It is set through payroll: change the percentage with HR."
+    if k.get("catch_up_label"):
+        note += " Includes the " + k["catch_up_label"] + "."
+    return _bucket(key, name, owner, priority, limit=k["limit"], contributed=k["employee_planned"],
+                   room=round(room, 2), status="over" if over else ("full" if room <= FULL else "open"), note=note)
+
+
 def build_waterfall(year: int, today: date, ira_me: dict | None, ira_spouse: dict | None, has_spouse: bool,
-                    k401: dict | None, hsa: dict) -> dict:
-    """ira_*: one tax-year entry from the IRA ledger summary. k401: your plan's deferral entry (limit, planned,
-    room_left, over_by) or None. hsa: {coverage: self|family|none|None, ytd, age}."""
+                    k401: dict | None, hsa: dict, k401_spouse: dict | None = None) -> dict:
+    """ira_*: one tax-year entry from the IRA ledger summary. k401 / k401_spouse: that person's plan deferral
+    entry (limit, planned, room_left, over_by) or None. hsa: {coverage: self|family|none|None, ytd, age}.
+    With family health coverage the HSA limit is shared by the two of you, not per person."""
     buckets = []
 
     cov = hsa.get("coverage")
@@ -68,7 +81,8 @@ def build_waterfall(year: int, today: date, ira_me: dict | None, ira_spouse: dic
         room = max(0.0, limit - ytd)
         buckets.append(_bucket("hsa", "HSA", "me", 1, limit=limit, contributed=ytd, room=round(room, 2),
                                status="full" if room <= FULL else "open",
-                               note=f"{cov.capitalize()} coverage. Deadline: April 15 of next year."))
+                               note=f"{cov.capitalize()} coverage. Deadline: April 15 of next year."
+                                    + (" With family coverage one limit is shared by both of you." if cov == "family" else "")))
 
     buckets.append(_ira_bucket("ira_me", "Roth IRA (you)", "me", 2, ira_me))
 
@@ -79,22 +93,17 @@ def build_waterfall(year: int, today: date, ira_me: dict | None, ira_spouse: dic
                                note="If you file jointly, a spouse with little or no income can still have an IRA "
                                     "funded from your earnings. Turn this on below."))
 
-    if k401 is None:
-        buckets.append(_bucket("k401", "401(k) deferral (you)", "me", 4, status="not_set",
-                               note="No 401(k) account set to a yearly amount in Savings."))
-    else:
-        room = max(0.0, k401["limit"] - k401["employee_planned"])
-        over = k401.get("over_by", 0) > 0
-        buckets.append(_bucket(
-            "k401", "401(k) deferral (you)", "me", 4, limit=k401["limit"], contributed=k401["employee_planned"],
-            room=round(room, 2), status="over" if over else ("full" if room <= FULL else "open"),
-            note="Planned amount, not year-to-date. It is set through payroll: change the percentage with HR. "
-                 + (k401.get("catch_up_label") or "") + ("" if k401.get("catch_up_label") else "")))
+    buckets.append(_k401_bucket("k401", "401(k) deferral (you)", "me", 4, k401,
+                                "No 401(k) account set to a yearly amount in Savings."))
+    if has_spouse:                       # her 401(k): appears when she has one; until then it says how to add it
+        buckets.append(_k401_bucket("k401_spouse", "401(k) deferral (spouse)", "spouse", 5, k401_spouse,
+                                    "She has no 401(k) tracked yet. If she starts a job with one, add it in "
+                                    "Savings with 'Whose account: spouse' and it will show here."))
 
-    buckets.append(_bucket("k401_after_tax", "401(k) after-tax (mega backdoor Roth)", "me", 5, status="info",
+    buckets.append(_bucket("k401_after_tax", "401(k) after-tax (mega backdoor Roth)", "me", 6, status="info",
                            note="Some plans allow extra after-tax contributions converted to Roth, far above the "
                                 "normal limit. Ask your plan if yours does."))
-    buckets.append(_bucket("taxable", "Taxable brokerage", "me", 6, status="open",
+    buckets.append(_bucket("taxable", "Taxable brokerage", "me", 7, status="open",
                            note="No limit and no tax advantage. Use low-cost, tax-efficient index funds and hold "
                                 "over a year. The overflow once the buckets above are full."))
 

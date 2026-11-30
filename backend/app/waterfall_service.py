@@ -69,13 +69,17 @@ def build(db, uid: int, today: date | None = None) -> dict:
     me = ira_contributions.summary(db, uid, today, owner="me")
     spouse = ira_contributions.summary(db, uid, today, owner="spouse") if has_spouse else None
 
-    mine = [a for a in accounts if a.get("owner", "me") == "me"]
-    deferrals = savings.build_summary(mine, {}, today, birth_year=birth)["deferrals"]      # no prices needed
-    k401 = max(deferrals, key=lambda d: d["employee_planned"]) if deferrals else None
+    deferrals = savings.build_summary(accounts, {}, today, birth_year=birth,           # no prices needed
+                                      spouse_birth_year=inputs["spouse_birth_year"])["deferrals"]
+
+    def plan_for(owner):
+        mine = [d for d in deferrals if d.get("owner", "me") == owner]
+        return max(mine, key=lambda d: d["employee_planned"]) if mine else None
+
     hsa = {"coverage": inputs["hsa_coverage"], "ytd": inputs["hsa_ytd"], "age": (year - birth) if birth else None}
 
     out = waterfall.build_waterfall(year, today, _year_entry(me, year), _year_entry(spouse, year) if spouse else None,
-                                    has_spouse, k401, hsa)
+                                    has_spouse, plan_for("me"), hsa, k401_spouse=plan_for("spouse"))
     out["inputs"] = {**inputs, "has_spouse": has_spouse}
     out["spouse_accounts"] = [{"id": a["id"], "provider": a["provider"], "name": a["name"]} for a in spouse_accounts]
     out["ledger"] = {"me": me["ledger"][:8], "spouse": spouse["ledger"][:8] if spouse else []}

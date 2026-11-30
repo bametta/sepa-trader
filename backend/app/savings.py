@@ -174,20 +174,22 @@ def deferral_limit(year: int, birth_year: int | None) -> dict:
             "estimated": year not in DEFERRAL_LIMITS}
 
 
-def plan_deferrals(accounts: list[dict], year: int, birth_year: int | None) -> list[dict]:
-    """Per provider (= per plan): your own contributions across its 401(k)/Roth 401(k) accounts against the
-    employee deferral limit, which pre-tax and Roth deferrals share. Employer-funded accounts (the match)
-    don't count toward that limit."""
-    plans: dict[str, dict] = {}
+def plan_deferrals(accounts: list[dict], year: int, birth_year: int | None,
+                   spouse_birth_year: int | None = None) -> list[dict]:
+    """Per person and provider (= per plan): the person's own contributions across the plan's 401(k)/Roth 401(k)
+    accounts against the employee deferral limit, which pre-tax and Roth deferrals share. Employer-funded accounts
+    (the match) don't count toward that limit. The limit is per person, and the age-based catch-up uses that
+    person's own birth year."""
+    plans: dict[tuple, dict] = {}
     for a in accounts:
         if a["account_type"] not in K401_TYPES or a["annual_contribution"] <= 0:
             continue
-        p = plans.setdefault(a["provider"], {"employee": 0.0, "employer": 0.0})
+        p = plans.setdefault((a.get("owner", "me"), a["provider"]), {"employee": 0.0, "employer": 0.0})
         p["employer" if a.get("contribution_source") == "employer" else "employee"] += a["annual_contribution"]
     out = []
-    for provider, p in plans.items():
-        lim = deferral_limit(year, birth_year)
-        out.append({"provider": provider, **lim, "employee_planned": round(p["employee"], 2),
+    for (owner, provider), p in plans.items():
+        lim = deferral_limit(year, spouse_birth_year if owner == "spouse" else birth_year)
+        out.append({"provider": provider, "owner": owner, **lim, "employee_planned": round(p["employee"], 2),
                     "employer_planned": round(p["employer"], 2),
                     "over_by": round(max(0.0, p["employee"] - lim["limit"]), 2),
                     "room_left": round(max(0.0, lim["limit"] - p["employee"]), 2)})
@@ -238,12 +240,13 @@ def _add(d: dict, k, v):
 
 
 def build_summary(accounts: list[dict], prices: dict, today: date | None = None,
-                  birth_year: int | None = None) -> dict:
+                  birth_year: int | None = None, spouse_birth_year: int | None = None) -> dict:
     """`accounts`: [{id, provider, name, account_type, retirement, annual_contribution, contribution_source,
     read_only, holdings: [...]}]. `prices`: {SYMBOL: price}. Returns totals, breakdowns and warnings."""
     today = today or date.today()
     total = retirement_total = illiquid_total = 0.0
     by_provider, by_tax, by_class, positions = {}, {}, {}, {}
+    by_owner = {"me": 0.0, "spouse": 0.0}
     out_accounts, warnings = [], []
     stale, missing, unclassified = [], [], 0.0
     tech_total, tech_syms, tech_by_sym = 0.0, set(), {}
@@ -287,6 +290,7 @@ def build_summary(accounts: list[dict], prices: dict, today: date | None = None,
         if a.get("retirement", True):
             retirement_total += acct_value
         _add(by_provider, a["provider"], acct_value)
+        by_owner[a.get("owner", "me")] = by_owner.get(a.get("owner", "me"), 0.0) + acct_value
         _add(by_tax, tax_bucket(a["account_type"]), acct_value)
         for r in rows:
             r["pct_of_account"] = round(r["value"] / acct_value, 4) if acct_value else 0.0
@@ -294,7 +298,8 @@ def build_summary(accounts: list[dict], prices: dict, today: date | None = None,
         source = a.get("contribution_source") or "employee"
         max_def = bool(a.get("max_deferral"))
         if max_def:                                   # follows the IRS limit (with catch-up) instead of a typed amount
-            contrib = deferral_limit(today.year, birth_year)["limit"]
+            owner_birth = spouse_birth_year if a.get("owner") == "spouse" else birth_year
+            contrib = deferral_limit(today.year, owner_birth)["limit"]
         out_accounts.append({
             "id": a["id"], "provider": a["provider"], "name": a["name"], "account_type": a["account_type"],
             "tax": tax_bucket(a["account_type"]), "retirement": a.get("retirement", True),
@@ -303,11 +308,12 @@ def build_summary(accounts: list[dict], prices: dict, today: date | None = None,
             "value": round(acct_value, 2), "holdings": sorted(rows, key=lambda r: -r["value"]),
         })
 
-    deferrals = plan_deferrals(out_accounts, today.year, birth_year)
+    deferrals = plan_deferrals(out_accounts, today.year, birth_year, spouse_birth_year)
     for d in deferrals:
         if d["over_by"] > 0:
+            who = "her" if d.get("owner") == "spouse" else "your"
             warnings.append({"code": "DEFERRAL_OVER_LIMIT", "severity": "warn", "detail": (
-                f"{d['provider']}: your planned contributions of ${d['employee_planned']:,.0f} are over the "
+                f"{d['provider']}: {who} planned contributions of ${d['employee_planned']:,.0f} are over the "
                 f"{d['year']} employee deferral limit of ${d['limit']:,.0f} by ${d['over_by']:,.0f}. Excess "
                 "deferrals are taxed twice unless corrected, so confirm with your plan. "
                 "(Limits are from memory; verify them.)")})
@@ -353,6 +359,7 @@ def build_summary(accounts: list[dict], prices: dict, today: date | None = None,
         "as_of": today.isoformat(), "total": round(total, 2), "retirement_total": round(retirement_total, 2),
         "accounts": out_accounts,
         "by_provider": {k: round(v, 2) for k, v in sorted(by_provider.items(), key=lambda kv: -kv[1])},
+        "by_owner": {k: round(v, 2) for k, v in by_owner.items()},
         "by_tax": {k: round(v, 2) for k, v in sorted(by_tax.items(), key=lambda kv: -kv[1])},
         "by_class": {k: round(v, 2) for k, v in sorted(by_class.items(), key=lambda kv: -kv[1])},
         "equity_share": pct(equity), "illiquid_share": pct(illiquid_total),

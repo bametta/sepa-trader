@@ -125,7 +125,11 @@ def get_state(db, uid: int, record: bool = True) -> dict:
         accounts = [virtual] + accounts
     symbols = [h["symbol"] for a in accounts for h in a["holdings"] if h.get("symbol") and h.get("quantity") is not None]
     birth = ira_planner.get_profile(db, uid).get("birth_year")
-    summary = savings.build_summary(accounts, fetch_prices(symbols), birth_year=birth)
+    try:
+        spouse_birth = int(float(get_user_setting(db, "spouse_birth_year", "", uid) or 0)) or None
+    except ValueError:
+        spouse_birth = None
+    summary = savings.build_summary(accounts, fetch_prices(symbols), birth_year=birth, spouse_birth_year=spouse_birth)
     for a, src in zip(summary["accounts"], accounts):          # carry notes for the editor
         a["notes"] = src.get("notes", "")
     summary["lookthrough"] = lookthrough_concentration(summary)
@@ -168,6 +172,10 @@ def combined_plan(db, uid: int, summary: dict) -> dict:
         target = None
     years = p["years_to_retire"]
     balance = float(summary["retirement_total"])
+    try:
+        spouse_birth = int(float(get_user_setting(db, "spouse_birth_year", "", uid) or 0)) or None
+    except ValueError:
+        spouse_birth = None
     # Yearly contributions as a per-year path: typed amounts stay flat; "max the IRS limit" accounts follow the
     # deferral limit year by year, including the age-50 and 60-63 catch-ups (limits assumed to keep pace with inflation).
     annual = np.zeros(years)
@@ -175,7 +183,8 @@ def combined_plan(db, uid: int, summary: dict) -> dict:
         if not a["retirement"]:
             continue
         if a.get("max_deferral"):
-            annual += [savings.deferral_limit(date.today().year + i, p["birth_year"])["limit"] for i in range(years)]
+            owner_birth = spouse_birth if a.get("owner") == "spouse" else p["birth_year"]     # her own catch-up age
+            annual += [savings.deferral_limit(date.today().year + i, owner_birth)["limit"] for i in range(years)]
         else:
             annual += a["annual_contribution"]
     first_year = float(annual[0])
