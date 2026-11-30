@@ -121,6 +121,31 @@ class ScorecardTests(unittest.TestCase):
         self.assertEqual(sum(1 for c in sc["criteria"] if c["ok"]), 0)
 
 
+class AccountReturnTests(unittest.TestCase):
+    def test_funded_account_uses_equity_against_deposits(self):
+        pct, basis = tr.account_return({"equity": 8200.0, "deposited": 10000.0, "open_count": 3}, 500.0)
+        self.assertEqual((round(pct, 1), basis), (-18.0, "equity"))
+
+    def test_empty_account_is_compared_on_realized_results_and_labelled(self):
+        # equity 0, nothing open: the money was taken out, so equity vs deposits would wrongly say -100%
+        pct, basis = tr.account_return({"equity": 0.0, "deposited": 20000.0, "open_count": 0}, 1400.0)
+        self.assertEqual((round(pct, 1), basis), (7.0, "realized_only"))
+
+    def test_open_positions_make_it_an_equity_return_even_if_cash_is_tiny(self):
+        self.assertEqual(tr.account_return({"equity": 0.5, "deposited": 100.0, "open_count": 1}, 0.0)[1], "equity")
+
+    def test_no_deposit_figure_is_unknown_not_zero(self):
+        self.assertEqual(tr.account_return({"equity": 100.0, "deposited": 0.0, "open_count": 0}, 5.0), (None, "unknown"))
+        self.assertEqual(tr.account_return(None, 5.0), (None, "unknown"))
+
+    def test_review_reports_the_basis(self):
+        rows = [row("AAA", "BUY", 100, 10, "FILL_RS_MOMENTUM", 0), row("AAA", "SELL", 100, 12, "TARGET_HIT", 4)]
+        rv = tr.build_review(rows, account={"equity": 0.0, "deposited": 1000.0, "open_count": 0}, benchmark_pct=3.0)
+        self.assertEqual((round(rv["account_return_pct"], 1), rv["account_return_basis"]), (20.0, "realized_only"))
+        old = tr.build_review(rows, account_return_pct=-2.0, benchmark_pct=3.0)           # older call style still works
+        self.assertEqual((old["account_return_pct"], old["account_return_basis"]), (-2.0, "equity"))
+
+
 class BuildReviewTests(unittest.TestCase):
     def test_end_to_end_with_a_regime_function(self):
         rows = [row("AAA", "BUY", 100, 10, "FILL_RS_MOMENTUM", 0), row("AAA", "SELL", 100, 8, "STOP_HIT", 4),

@@ -54,26 +54,37 @@ function GroupTable({ title, data, note }) {
 }
 
 export default function TradeReview() {
-  const [mode, setMode] = useState('paper')
+  const [mode, setMode] = useState('live')            // real money first; paper is the other, clearly labelled view
   const q = useQuery(['trade-review', mode], () => fetchTradeReview(mode), { retry: false, staleTime: 5 * 60000 })
   const r = q.data
 
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
-        {['paper', 'live'].map(m => (
+        {['live', 'paper'].map(m => (
           <button key={m} onClick={() => setMode(m)}
-                  className={`px-3 py-1 rounded-lg text-xs font-semibold border ${mode === m
-                    ? 'bg-indigo-500/15 border-indigo-400/40 text-indigo-200' : 'border-white/10 text-slate-500'}`}>
-            {m === 'paper' ? 'Paper account' : 'Live account'}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold border ${mode === m
+                    ? (m === 'live' ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-200'
+                                    : 'bg-amber-500/15 border-amber-400/50 text-amber-200')
+                    : 'border-white/10 text-slate-500'}`}>
+            {m === 'live' ? 'REAL MONEY · live account' : 'PAPER · simulated'}
           </button>
         ))}
         <span className="text-[11px] text-slate-500">Trade post-mortem, rebuilt from the trade log. Read-only.</span>
       </div>
 
+      <div className={`rounded-lg border px-4 py-2 text-xs font-semibold ${mode === 'live'
+        ? 'border-emerald-400/40 bg-emerald-500/[0.07] text-emerald-200'
+        : 'border-amber-400/50 bg-amber-500/[0.10] text-amber-200'}`}>
+        {mode === 'live'
+          ? 'REAL MONEY: results from your live Alpaca account.'
+          : 'PAPER TRADING: simulated money. These results are NOT real profits or losses.'}
+      </div>
+
       {q.isLoading && <div className="card h-40 animate-pulse" />}
       {q.isError && <div className="card p-6 text-sm text-slate-500">The review could not be built right now.</div>}
-      {r?.empty && <div className="card p-6 text-sm text-slate-500">No {mode} trades recorded yet.</div>}
+      {r?.empty && <div className="card p-6 text-sm text-slate-500">
+        {mode === 'live' ? 'No real-money trades recorded yet.' : 'No paper trades recorded yet.'}</div>}
 
       {r && !r.empty && (() => {
         const s = r.stats || {}
@@ -87,7 +98,8 @@ export default function TradeReview() {
             <div className={`card p-4 space-y-3 border ${sc.ready ? 'border-emerald-500/30' : 'border-amber-500/30'}`}>
               <div className="flex items-center justify-between flex-wrap gap-2">
                 <div className="text-sm font-semibold text-slate-100">
-                  {sc.ready ? 'Meets the bar for real money' : 'Not ready for real money'}
+                  {mode === 'live' ? 'Real-money record: ' : 'Paper (simulated) record: '}
+                  {sc.ready ? 'meets the bar for real money' : 'not ready for real money'}
                 </div>
                 <div className="text-[11px] text-slate-500">
                   {r.first} to {r.last} · {(r.span_days / 30.4).toFixed(1)} months · market now: {r.regime_now}
@@ -119,15 +131,29 @@ export default function TradeReview() {
                     sub={`${usd(s.expectancy)} per trade`} />
             </div>
 
-            {acct.equity != null && (
-              <div className="card p-4 grid grid-cols-2 sm:grid-cols-4 gap-4">
-                <Stat title="Account value" value={usd(acct.equity)} sub={acct.deposited ? `deposited ${usd(acct.deposited)}` : null} />
-                <Stat title="Account return" value={pp(acct.return_pct)} cls={tone(acct.return_pct)} sub="includes open positions" />
-                <Stat title="S&P 500, same period" value={pp(r.benchmark_pct)} cls={tone(r.benchmark_pct)} sub="price only" />
-                <Stat title="Versus the index" value={acct.return_pct != null && r.benchmark_pct != null ? pp(acct.return_pct - r.benchmark_pct) : '—'}
-                      cls={tone((acct.return_pct ?? 0) - (r.benchmark_pct ?? 0))} sub="percentage points" />
-              </div>
-            )}
+            {acct.equity != null && (() => {
+              const ret = r.account_return_pct
+              const emptyAcct = r.account_return_basis === 'realized_only'
+              return (
+                <div className="card p-4 space-y-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    <Stat title={mode === 'live' ? 'Live account value' : 'Paper account value'} value={usd(acct.equity)}
+                          sub={emptyAcct ? 'empty: funds were taken out' : (acct.deposited ? `deposited ${usd(acct.deposited)}` : null)} />
+                    <Stat title={emptyAcct ? 'Realized result vs deposits' : 'Account return'} value={pp(ret)} cls={tone(ret)}
+                          sub={emptyAcct ? 'approximate: closed trades only' : 'includes open positions'} />
+                    <Stat title="S&P 500, same period" value={pp(r.benchmark_pct)} cls={tone(r.benchmark_pct)} sub="price only" />
+                    <Stat title="Versus the index" value={ret != null && r.benchmark_pct != null ? pp(ret - r.benchmark_pct) : '—'}
+                          cls={tone((ret ?? 0) - (r.benchmark_pct ?? 0))} sub="percentage points" />
+                  </div>
+                  {emptyAcct && (
+                    <div className="text-[11px] text-slate-500">
+                      This account holds no money now, so account value against deposits would wrongly show a total loss.
+                      The return shown is the realized trade results divided by what was deposited.
+                    </div>
+                  )}
+                </div>
+              )
+            })()}
 
             <div className="card p-4 space-y-1 text-xs text-slate-300">
               <div className="text-[10px] font-bold uppercase tracking-widest text-slate-500">What stands out</div>
