@@ -66,13 +66,13 @@ def _account(db, uid: int, mode: str, is_admin: bool) -> dict:
         client = _resolve_alpaca_client(settings, mode, is_admin)
         equity = float(client.get_account().equity)
         deposited = float(settings.get(f"total_deposited_{mode}_main") or 0)
-        out = {"equity": round(equity, 2), "deposited": round(deposited, 2),
-               "return_pct": ((equity / deposited - 1) * 100) if deposited else None}
+        out = {"equity": round(equity, 2), "deposited": round(deposited, 2)}
         out["open_positions"] = [
             {"symbol": p.symbol, "qty": float(p.qty), "entry": float(p.avg_entry_price),
              "price": float(p.current_price), "unrealized_pl": round(float(p.unrealized_pl), 2),
              "unrealized_pct": float(p.unrealized_plpc) * 100}
             for p in client.get_all_positions()]
+        out["open_count"] = len(out["open_positions"])
     except Exception as exc:
         logger.warning("trade review: broker account unavailable: %s", exc)
     return out
@@ -85,8 +85,8 @@ def review(db, uid: int, mode: str, is_admin: bool = False) -> dict:
     first = min(r["created_at"] for r in rows).date()
     regime_fn, bench_pct, regime_now = _index_context(first)
     account = _account(db, uid, mode, is_admin)
-    out = trade_review.build_review(rows, regime_fn=regime_fn, account_return_pct=account.get("return_pct"),
-                                    benchmark_pct=bench_pct)
+    out = trade_review.build_review(rows, regime_fn=regime_fn, benchmark_pct=bench_pct,
+                                    account=account if account else None)
     out.update(mode=mode, empty=False, account=account, benchmark_pct=bench_pct, regime_now=regime_now,
                generated=date.today().isoformat())
     return out

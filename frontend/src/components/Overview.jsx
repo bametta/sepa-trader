@@ -196,7 +196,7 @@ export default function Overview({ onNavigate }) {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
-        <Panel title={`Trading · ${mode}`} to="Positions" onNavigate={onNavigate} loading={accts.isLoading} error={accts.isError}>
+        <Panel title={mode === 'live' ? 'Trading · LIVE (real money)' : 'Trading · PAPER (simulated)'} to="Positions" onNavigate={onNavigate} loading={accts.isLoading} error={accts.isError}>
           {modeAccts.length === 0 ? <div className="text-xs text-slate-500">No Alpaca account connected for {mode}.</div> : (
             <div className="space-y-3">
               {modeAccts.slice(0, 3).map(a => (

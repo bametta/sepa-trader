@@ -169,7 +169,22 @@ def scorecard(stats: dict, span_days: int, account_return_pct, benchmark_pct) ->
     return {"criteria": criteria, "ready": all(c["ok"] for c in criteria)}
 
 
-def build_review(rows: list[dict], regime_fn=None, account_return_pct=None, benchmark_pct=None) -> dict:
+def account_return(account: dict | None, realized_pnl: float) -> tuple[float | None, str]:
+    """(percent, basis): the return on the money put in.
+    'equity'        account value against what was deposited (includes open positions);
+    'realized_only' the account is empty (funds were taken out), so only the realized trade results can be compared
+                    with what was put in. An approximation, and labelled as one;
+    'unknown'       no deposit figure recorded."""
+    if not account or not account.get("deposited"):
+        return None, "unknown"
+    deposited = account["deposited"]
+    if account.get("equity", 0) > 1 or account.get("open_count", 0) > 0:
+        return (account["equity"] / deposited - 1) * 100, "equity"
+    return realized_pnl / deposited * 100, "realized_only"
+
+
+def build_review(rows: list[dict], regime_fn=None, account_return_pct=None, benchmark_pct=None,
+                 account: dict | None = None) -> dict:
     rec = reconstruct(rows)
     trades = rec["trades"]
     for t in trades:
@@ -177,7 +192,11 @@ def build_review(rows: list[dict], regime_fn=None, account_return_pct=None, benc
     stats = summarize(trades)
     dates = [_d(r["created_at"]) for r in rows] or [date.today()]
     span_days = (max(dates) - min(dates)).days
+    basis = "equity" if account_return_pct is not None else "unknown"
+    if account is not None:
+        account_return_pct, basis = account_return(account, stats.get("total_pnl", 0.0))
     return {
+        "account_return_pct": account_return_pct, "account_return_basis": basis,
         "stats": stats,
         "by_setup": group_stats(trades, lambda t: t["setup"]),
         "by_regime": group_stats(trades, lambda t: t["regime"]),
