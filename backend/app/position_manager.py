@@ -2226,12 +2226,32 @@ def reconcile_db_vs_alpaca(db: Session, mode: str, user_id: int | None = None) -
             {"mode": mode},
         ).fetchall()
         db_syms = {r[0] for r in rows}
+        # "Unexpected" must look at open BUYs of ANY age. A backfilled BUY carries the original fill date, so for
+        # a position older than the 30-day window the recent-only query above never sees it, and every cycle
+        # would insert another duplicate BUY (and the post-mortem would double-count the entry).
+        all_open = db.execute(
+            text("""
+                SELECT DISTINCT symbol
+                FROM trade_log t
+                WHERE mode = :mode
+                  AND action = 'BUY'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM trade_log s
+                      WHERE s.symbol = t.symbol
+                        AND s.mode   = t.mode
+                        AND s.action = 'SELL'
+                        AND s.created_at > t.created_at
+                  )
+            """),
+            {"mode": mode},
+        ).fetchall()
+        db_syms_any_age = {r[0] for r in all_open} | db_syms
     except Exception as exc:
         logger.error("reconcile_db_vs_alpaca [%s]: db fetch failed: %s", mode, exc)
         return {"drift": False, "error": str(exc)}
 
     missing_in_alpaca   = sorted(db_syms - alpaca_syms)   # DB thinks open, broker says no
-    unexpected_in_alpaca = sorted(alpaca_syms - db_syms)  # broker holds, DB has no record
+    unexpected_in_alpaca = sorted(alpaca_syms - db_syms_any_age)  # broker holds, DB has no record
 
     # Self-heal missing_in_alpaca: DB has a BUY record but Alpaca has no position.
     # This happens when an entry order was rejected or expired after the BUY was
