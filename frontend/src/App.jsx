@@ -15,6 +15,7 @@ import IRAPortfolio from './components/IRAPortfolio'
 import SavingsTab from './components/SavingsTab'
 import PreTradeLog from './components/PreTradeLog'
 import Overview from './components/Overview'
+import TradeReview from './components/TradeReview'
 import { fetchPositions, updateSetting, fetchSettings } from './api/client'
 
 const POSITIONS_INTERVAL = 5000
@@ -28,6 +29,7 @@ const TAB_CONFIG = [
   { id: 'Dual Momentum',  icon: '⟳', label: 'Dual Momentum' },
   { id: 'IRA',            icon: '◈', label: 'IRA' },
   { id: 'Savings',        icon: '▤', label: 'Savings' },
+  { id: 'Review',         icon: '◔', label: 'Review' },
   { id: 'AI Gate',        icon: '✓', label: 'AI Gate' },
   { id: 'Settings',       icon: '⚙', label: 'Settings' },
 ]
@@ -200,6 +202,7 @@ function Dashboard() {
           {tab === 'Dual Momentum' && <DualMomentumTab />}
           {tab === 'IRA'           && <IRAPortfolio />}
           {tab === 'Savings'       && <SavingsTab />}
+          {tab === 'Review'        && <TradeReview />}
           {tab === 'AI Gate'       && <PreTradeLog />}
           {tab === 'Settings'      && <SettingsPanel />}
           {tab === 'Admin'         && <AdminPanel />}
