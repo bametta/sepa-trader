@@ -722,6 +722,16 @@ class MonthEndTests(unittest.TestCase):
         self.assertIn("$1,554", msg)
         self.assertNotIn("Fidelity", msg)                      # $4 is below the minimum worth mentioning
 
+    def test_reminder_says_which_account_is_hers(self):
+        hers = acct("E*TRADE", "roth_ira", [hold("Cash", val=800, cls="cash")], aid=2)
+        hers["owner"] = "spouse"
+        mine = acct("Schwab", "roth_ira", [hold("Cash", val=600, cls="cash")], aid=1)
+        mine["owner"] = "me"
+        msg = sv.month_end_reminder([mine, hers], TODAY)
+        self.assertIn("E*TRADE / E*TRADE roth_ira (hers): $800", msg)
+        self.assertNotIn("Schwab roth_ira (hers)", msg)
+        self.assertIn("$1,400", msg)
+
     def test_no_reminder_without_cash_or_for_read_only(self):
         a = acct("Alpaca", "roth_ira", [hold("Cash", val=9000, cls="cash")])
         a["read_only"] = True
@@ -735,6 +745,12 @@ class DipAlertTests(unittest.TestCase):
         self.assertEqual(funds, ["SMH"])
         self.assertIn("16% below", msg)
         self.assertNotIn("QQQM", msg)
+
+    def test_says_how_much_of_the_cash_is_hers(self):
+        msg, _ = sv.dip_alert_text({"SMH": -0.16}, 0.35, 1900, TODAY, cash_hers=700)
+        self.assertIn("$1,900 is sitting in your accounts ($700 of it in her accounts).", msg)
+        plain, _ = sv.dip_alert_text({"SMH": -0.16}, 0.35, 1900, TODAY)
+        self.assertNotIn("her accounts", plain)
 
     def test_silent_when_the_helper_would_not_buy(self):
         self.assertEqual(sv.dip_alert_text({"SMH": -0.3}, 0.56, 1900, TODAY), (None, []))      # tech over the ceiling

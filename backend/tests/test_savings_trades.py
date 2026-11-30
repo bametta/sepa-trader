@@ -226,6 +226,51 @@ class LocationTests(unittest.TestCase):
             st.plan_trades([{"id": 1, "name": "x", "tax": "taxable", "holdings": []}], PRICES, TARGET)
 
 
+class HouseholdTests(unittest.TestCase):
+    """Planning one spouse's account must still see the other spouse's holdings."""
+    def setUp(self):
+        self.mine = acct(1, "pre_tax", positions=[("BND", 100)], name="mine")          # $7,000 of bonds, no cash
+        self.hers = acct(2, "roth", positions=[("VTI", 10)], cash=1000.0, name="hers")
+
+    def test_picking_only_hers_does_not_buy_bonds_the_other_account_already_holds(self):
+        plan = st.plan_trades([self.mine, self.hers], PRICES, TARGET, act_ids={2})
+        self.assertEqual([a["id"] for a in plan["accounts"]], [2])                      # trades only for hers
+        self.assertNotIn(("BND", "buy"), trades(plan, 2))
+        self.assertTrue(any(k[0] in ("VXUS", "VTI") for k in trades(plan, 2)))
+
+    def test_planned_alone_it_would_buy_them_which_is_why_the_pool_matters(self):
+        alone = st.plan_trades([self.hers], PRICES, TARGET)
+        self.assertIn(("BND", "buy"), trades(alone, 2))
+
+    def test_the_fixed_account_gets_no_trades_and_its_cash_is_not_spent(self):
+        rich = acct(1, "pre_tax", positions=[("BND", 100)], cash=5000.0, name="mine")
+        plan = st.plan_trades([rich, self.hers], PRICES, TARGET, act_ids={2})
+        self.assertNotIn(1, [a["id"] for a in plan["accounts"]])
+        spent = sum(t["value"] for a in plan["accounts"] for t in a["trades"] if t["side"] == "buy")
+        self.assertLessEqual(spent, 1000.0 + 1e-6)                                      # only her own cash
+        self.assertTrue(any("whole household" in n for n in plan["notes"]))
+
+    def test_the_fixed_accounts_cash_counts_as_outside_money_for_the_tech_limit(self):
+        prices = {**PRICES, "SMH": 300.0}                                               # SMH is already in the tech list
+        held = {"id": 1, "name": "mine", "tax": "pre_tax", "holdings": [
+            {"symbol": "SMH", "quantity": 6, "value": 1800.0, "asset_class": "auto", "name": "SMH"},
+            {"symbol": None, "quantity": None, "value": 8000.0, "asset_class": "cash", "name": "Cash"}]}
+        hers = {"id": 2, "name": "hers", "tax": "roth", "holdings": [
+            {"symbol": None, "quantity": None, "value": 2000.0, "asset_class": "cash", "name": "Cash"}]}
+        plan = st.plan_trades([held, hers], prices, {"SMH": 1.0}, act_ids={2})
+        # Everything tracked is 1,800 + 8,000 (his idle cash) + 2,000 = 11,800; the 30% cap is 3,540, so 1,740 of room:
+        # 5 shares. Ignoring the idle cash would shrink "everything" to 3,800 and wrongly forbid any tech buy.
+        self.assertEqual(trades(plan, 2), {("SMH", "buy"): 5})
+
+    def test_no_act_ids_behaves_as_before_for_every_account(self):
+        both = st.plan_trades([acct(1, "roth", cash=1000), acct(2, "pre_tax", cash=500)], PRICES, TARGET)
+        self.assertEqual([a["id"] for a in both["accounts"]], [1, 2])
+
+    def test_acting_on_nothing_is_an_error(self):
+        with self.assertRaises(ValueError):
+            st.plan_trades([self.mine, self.hers], PRICES, TARGET, act_ids={99})
+
+
 class FullRebalanceTests(unittest.TestCase):
     def test_sells_overweight_and_buys_underweight_within_one_account(self):
         plan = st.plan_trades([acct(1, "roth", positions=[("VTI", 160), ("BND", 5)], cash=0)], PRICES, TARGET, mode="full")
