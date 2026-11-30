@@ -290,5 +290,34 @@ class EquityTrustTests(unittest.TestCase):
         self.assertTrue(any("Rental duplex" in w for w in p["warnings"]))
 
 
+# E*TRADE-style positions download (invented rows): unit marks in the headers, a plain CASH row, a TOTAL row.
+ETRADE = "\n".join([
+    "Account Summary", "Account,Net Account Value,Total Gain $,Cash Available", "Roth IRA ...0000,\"$4,100.00\",$600.00,$500.00",
+    "", "Positions", "Symbol,Last Price $,Change $,Change %,Qty #,Price Paid $,Day's Gain $,Total Gain $,Total Gain %,Value $",
+    'VTI,360.00,1.00,0.28,10,300.00,10.00,600.00,20.00,"$3,600.00"',
+    'CASH,,,,,,,,,$500.00',
+    'TOTAL,,,,,,,,,"$4,100.00"',
+])
+
+
+class ETradeStyleTests(unittest.TestCase):
+    def test_header_with_unit_marks_is_recognised(self):
+        self.assertTrue(si.looks_like_broker_export(ETRADE))
+
+    def test_positions_cash_and_total(self):
+        p = si.parse_positions(ETRADE, today=TODAY)
+        by = {h["name"]: h for h in p["holdings"]}
+        vti = next(h for h in p["holdings"] if h["symbol"] == "VTI")
+        self.assertEqual((vti["quantity"], vti["manual_value"]), (10.0, 3600.0))
+        cash = next(h for h in p["holdings"] if h["asset_class"] == "cash")
+        self.assertEqual((cash["symbol"], cash["manual_value"]), (None, 500.0))
+        self.assertEqual((p["file_total"], p["parsed_total"]), (4100.0, 4100.0))
+        self.assertFalse(any("add up" in w for w in p["warnings"]))
+
+    def test_plain_cash_row_is_not_treated_as_a_ticker(self):
+        p = si.parse_positions(ETRADE, today=TODAY)
+        self.assertNotIn("CASH", [h["symbol"] for h in p["holdings"]])
+
+
 if __name__ == "__main__":
     unittest.main()

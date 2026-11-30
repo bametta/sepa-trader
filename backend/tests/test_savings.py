@@ -328,12 +328,12 @@ class MaxDeferralTests(unittest.TestCase):
         db = FakeDB()
         sv.create_account(db, 1, "Schwab", "PCRA", "roth_401k", 0, max_deferral=True)
         self.assertTrue(db.calls[-1][1]["md"])
-        db = FakeDB(account_row=("Schwab", "PCRA", "roth_401k", 0, True, "", "employee", False))
+        db = FakeDB(account_row=("Schwab", "PCRA", "roth_401k", 0, True, "", "employee", False, "me"))
         sv.update_account(db, 1, 5, max_deferral=True)
         update = [c for c in db.calls if "UPDATE savings_accounts" in c[0]][0][1]
         self.assertTrue(update["md"])
         with self.assertRaises(ValueError):                                        # can't switch type away while maxing
-            sv.update_account(FakeDB(account_row=("S", "P", "roth_401k", 0, True, "", "employee", True)), 1, 5,
+            sv.update_account(FakeDB(account_row=("S", "P", "roth_401k", 0, True, "", "employee", True, "me")), 1, 5,
                               account_type="taxable")
 
 
@@ -593,17 +593,17 @@ class DbLayerTests(unittest.TestCase):
         self.assertEqual(sum("INSERT INTO savings_holdings" in c[0] for c in db.calls), 2)
 
     def test_update_merges_and_validates(self):
-        db = FakeDB(account_row=("Fidelity", "IRA", "ira", 100, True, "", "employee", False))
+        db = FakeDB(account_row=("Fidelity", "IRA", "ira", 100, True, "", "employee", False, "me"))
         self.assertTrue(sv.update_account(db, 1, 5, annual_contribution=500))
         update = [c for c in db.calls if "UPDATE savings_accounts" in c[0]][0][1]
         self.assertEqual((update["p"], update["c"]), ("Fidelity", 500.0))
         with self.assertRaises(ValueError):
-            sv.update_account(FakeDB(account_row=("F", "I", "ira", 1, True, "", "employee", False)), 1, 5,
+            sv.update_account(FakeDB(account_row=("F", "I", "ira", 1, True, "", "employee", False, "me")), 1, 5,
                               account_type="nope")
         self.assertFalse(sv.update_account(FakeDB(account_row=None), 1, 5, name="x"))
 
     def test_every_query_is_scoped_to_the_user(self):
-        db = FakeDB(account_row=("F", "I", "ira", 1, True, "", "employee", False))
+        db = FakeDB(account_row=("F", "I", "ira", 1, True, "", "employee", False, "me"))
         sv.update_account(db, 7, 5, name="x")
         sv.delete_account(db, 7, 5)
         for sql, params in db.calls:

@@ -96,9 +96,14 @@ def _untickered_class(asset_type: str, description: str) -> tuple[str, bool]:
     return "alt_other", True
 
 
+def _header_cell(text: str) -> str:
+    """Header text without trailing unit marks: E*TRADE writes 'Qty #' and 'Value $'."""
+    return re.sub(r"\s*[$#%]+$", "", _norm(text))
+
+
 def _find_header(rows: list[list[str]]) -> tuple[int, dict]:
     for i, row in enumerate(rows):
-        cells = [_norm(c) for c in row]
+        cells = [_header_cell(c) for c in row]
         if not any(c in SYNONYMS["symbol"] for c in cells):
             continue
         mapping = {}
@@ -186,7 +191,7 @@ def parse_positions(raw: str, today: date | None = None, account_key: str | None
             continue
         core_cash = sym_raw.endswith("*")                  # e.g. Fidelity's SPAXX**
         symbol = sym_raw.rstrip("*").upper()
-        if low.startswith("cash") and " " in low:          # Schwab's "Cash & Cash Investments" row
+        if low.startswith("cash") and (" " in low or low == "cash"):    # "Cash & Cash Investments", or a plain CASH row
             if value:
                 g["holdings"].append({"symbol": None, "name": sym_raw or "Cash", "quantity": None,
                                       "manual_value": value, "asset_class": "cash", "illiquid": False,
