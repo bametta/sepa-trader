@@ -2,6 +2,7 @@
  * Savings tab: every account across providers in one place (manual-first, no credentials stored).
  */
 import { useState } from 'react'
+import useMarketRefresh from '../hooks/useMarketRefresh'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
 import {
   fetchSavingsSummary, fetchSavingsPlan, fetchSavingsHistory, fetchSavingsChanges, createSavingsAccount, patchSavingsAccount,
@@ -570,7 +571,9 @@ function PlanCard() {
 
 export default function SavingsTab() {
   const qc = useQueryClient()
-  const q = useQuery('savings-summary', fetchSavingsSummary, { retry: false, staleTime: 60000 })
+  const refreshMs = useMarketRefresh()                 // every minute while the US market is open
+  const q = useQuery('savings-summary', fetchSavingsSummary,
+                     { retry: false, staleTime: 30000, refetchInterval: refreshMs, refetchIntervalInBackground: false })
   const hist = useQuery('savings-history', fetchSavingsHistory, { retry: false })
   const refresh = () => {
     qc.invalidateQueries('savings-summary'); qc.invalidateQueries('savings-plan'); qc.invalidateQueries('savings-history')

@@ -3,6 +3,7 @@
  * and fails independently, so one slow or broken source never blanks the page.
  */
 import { useQuery } from 'react-query'
+import useMarketRefresh from '../hooks/useMarketRefresh'
 import {
   fetchSavingsSummary, fetchSavingsPlan, fetchSavingsHistory, fetchAccountsOverview, fetchPositions,
   fetchIRAStatus, fetchDMPosition, fetchDMSignal, fetchMarketEnvironment, fetchSettings,
@@ -73,8 +74,23 @@ function Bar({ label, value, total }) {
   )
 }
 
+// One line saying where prices came from and how fresh they are
+function priceNote(pricing, refreshing) {
+  if (!pricing || (pricing.alpaca == null && pricing.yahoo == null)) return null
+  const t = pricing.updated ? new Date(pricing.updated).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }) : null
+  const src = [pricing.alpaca ? `${pricing.alpaca} from Alpaca` : null, pricing.yahoo ? `${pricing.yahoo} from Yahoo` : null,
+               pricing.cached ? `${pricing.cached} reused` : null].filter(Boolean).join(' · ')
+  const missing = (pricing.missing || []).length ? ` · no price for ${pricing.missing.slice(0, 4).join(', ')}` : ''
+  const mode = pricing.market_open
+    ? (refreshing ? 'refreshes every minute while the market is open' : 'market open')
+    : 'market closed: showing the last close'
+  return `Prices ${t ? `as of ${t} · ` : ''}${src}${missing} · ${mode}. Share counts change only when you import.`
+}
+
 export default function Overview({ onNavigate }) {
-  const summary = useQuery('ov-savings', fetchSavingsSummary, opts(120000))
+  const refreshMs = useMarketRefresh()
+  const summary = useQuery('ov-savings', fetchSavingsSummary,
+                           { ...opts(30000), refetchInterval: refreshMs, refetchIntervalInBackground: false })
   const plan = useQuery('ov-plan', fetchSavingsPlan, opts(300000))
   const hist = useQuery('ov-hist', fetchSavingsHistory, opts(300000))
   const accts = useQuery('ov-accounts', fetchAccountsOverview, opts(30000))
@@ -232,6 +248,9 @@ export default function Overview({ onNavigate }) {
         </Panel>
       </div>
 
+      {priceNote(s?.pricing, refreshMs) && (
+        <div className="text-[11px] text-slate-500">{priceNote(s?.pricing, refreshMs)}</div>
+      )}
       <div className="text-[11px] text-slate-600">
         Read-only snapshot. Savings values come from your imports and manual updates; planning aid only, not financial advice.
       </div>
