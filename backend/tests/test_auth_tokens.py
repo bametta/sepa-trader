@@ -81,6 +81,16 @@ class TokenTests(unittest.TestCase):
             with self.subTest(junk=junk[:10]), self.assertRaises(self.auth.JWTError):
                 self.auth.decode_token(junk)
 
+    def test_hostile_payloads_are_rejected_not_crashed_on(self):
+        """Unauthenticated callers control the token text, so nothing in it may raise anything but a JWT error
+        (older PyJWT raised RecursionError on a deeply nested payload before the signature was even checked)."""
+        head = b64(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
+        nested = b64(("[" * 100000 + "]" * 100000).encode())
+        huge = b64(b"A" * 5_000_000)
+        for name, body in (("deeply nested", nested), ("huge", huge)):
+            with self.subTest(name), self.assertRaises(self.auth.JWTError):
+                self.auth.decode_token(f"{head}.{body}.{b64(b'sig')}")
+
     def test_a_token_signed_the_old_way_still_verifies(self):
         """HS256, integer exp, string sub: exactly what the previous library issued. Existing sessions survive the swap."""
         old = hand_signed({"sub": "1", "role": "admin", "type": "access", "exp": int(time.time()) + 600})
