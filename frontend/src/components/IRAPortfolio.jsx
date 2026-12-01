@@ -503,8 +503,10 @@ export default function IRAPortfolio() {
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat label="IRA equity" value={usd(snap.equity)} />
         <Stat label="Settled cash" value={usd(snap.spendable)} sub="spendable (cash account)" />
-        <Stat label="Auto-rebalance" value={cfg.enabled ? 'On' : 'Off'}
-              sub={`drift ≥ ${cfg.threshold_pct}%`} />
+        <Stat label="Auto-rebalance" value={!cfg.enabled ? 'Off' : cfg.auto_sells ? 'On · buys + sells' : 'On · buys only'}
+              sub={!cfg.enabled ? `manual only · drift ≥ ${cfg.threshold_pct}%`
+                : cfg.auto_sells ? `weekly · drift ≥ ${cfg.threshold_pct}%`
+                : 'weekly · never sells, you confirm sells'} />
         <Stat label="Regime" value={regime ? regime.label : '…'} />
       </div>
 

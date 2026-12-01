@@ -544,8 +544,9 @@ const SECTIONS = [
       {
         key: 'ira_enabled', label: 'Auto-rebalance', type: 'select',
         options: [
-          { value: 'false', label: 'Off — manual rebalance only' },
-          { value: 'true',  label: 'On — AI rebalances weekly and places orders' },
+          { value: 'false',    label: 'Off — manual only (you preview, then confirm every trade)' },
+          { value: 'buy_only', label: 'Buys only — weekly, invests new settled cash automatically; never sells (sells wait for you)' },
+          { value: 'true',     label: 'Full auto — weekly, places buys AND sells' },
         ],
       },
       {
