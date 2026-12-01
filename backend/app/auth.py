@@ -5,7 +5,8 @@ from datetime import datetime, timedelta, timezone
 
 import bcrypt as _bcrypt
 import pyotp
-from jose import jwt, JWTError
+import jwt
+from jwt import PyJWTError as JWTError
 
 from .config import settings
 
