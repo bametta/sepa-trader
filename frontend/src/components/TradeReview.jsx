@@ -209,6 +209,9 @@ export default function TradeReview() {
                 {r.quality.rows} log rows. {r.quality.backfill_rows} were bookkeeping "reconcile" entries, of which {r.quality.backfill_ignored} were
                 duplicates or already-tracked positions and were ignored. {r.quality.unmatched_sells} sale(s) had no matching buy in the log and were not counted.
                 {r.open_partial?.length ? ` ${r.open_partial.length} position(s) were partly sold and are not counted as closed trades.` : ''}
+                {r.quality.plan_priced > 0
+                  ? ` ${r.quality.plan_priced} log row(s) still use the price the bot planned rather than the broker's actual fill, so results built on them can be a little off; they are corrected automatically once matched to a fill.`
+                  : r.quality.plan_priced === 0 ? " Every price in the log is the broker's actual fill." : ''}
               </div>
               <div>Small sample: a few dozen trades cannot prove or disprove an edge. Planning aid, not financial advice.</div>
             </div>

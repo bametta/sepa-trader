@@ -36,6 +36,9 @@ class FakeDB:
         mode = params["mode"]
         buys = [r for r in self.rows if r["mode"] == mode and r["action"] == "BUY"]
         r = MagicMock()
+        if "price_source" in sql:                                     # fill-price settlement: nothing pending here
+            r.fetchall.return_value = []
+            return r
         if "HAVING" in sql:                                           # net quantity still held
             net = {}
             for t in self.rows:

@@ -13,6 +13,8 @@ Planning and research aid, not advice. A few dozen trades is a small sample.
 from datetime import date, datetime
 
 EPS = 1e-6
+# Triggers whose rows are written from the broker's own fills, so their price is already the real one.
+FILL_PRICED_TRIGGERS = ("RECONCILE_BACKFILL", "STOP_HIT", "TARGET_HIT", "MANUAL")
 
 # What "ready for real money" means for an active strategy. Deliberately strict: most traders never meet it.
 MIN_MONTHS = 12
@@ -60,11 +62,15 @@ def reconstruct(rows: list[dict]) -> dict:
     done, seen_backfill = [], set()
     pieces = []
     quality = {"backfill_rows": 0, "backfill_ignored": 0, "unmatched_sell_qty": 0.0, "unmatched_sells": 0,
-               "rows": len(rows)}
+               "rows": len(rows), "plan_priced": 0}
     for r in rows:
         sym, qty, px = r["symbol"], float(r["qty"] or 0), float(r["price"] or 0)
         if qty <= 0 or px <= 0:
             continue
+        # Rows logged when the order was placed carry the PLANNED price until matched to the broker's fill.
+        trig = r.get("trigger") or ""
+        if r.get("price_source") != "fill" and trig not in FILL_PRICED_TRIGGERS and not trig.startswith("CORPORATE_ACTION"):
+            quality["plan_priced"] += 1
         book = lots.setdefault(sym, [])
         if r["action"] == "BUY":
             if r.get("trigger") == "RECONCILE_BACKFILL":

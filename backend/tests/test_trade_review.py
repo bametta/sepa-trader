@@ -68,6 +68,16 @@ class ReconstructTests(unittest.TestCase):
         self.assertEqual(rec["trades"], [])
         self.assertEqual((rec["quality"]["unmatched_sells"], rec["quality"]["unmatched_sell_qty"]), (1, 30.0))
 
+    def test_rows_still_priced_from_the_plan_are_counted(self):
+        """Entries are logged at the planned price until matched to the fill; stops/targets/backfills come from fills."""
+        planned = row("AAA", "BUY", 100, 10, "FILL_RS_MOMENTUM", 0)
+        matched = {**row("BBB", "BUY", 50, 20, "MONDAY_OPEN", 0), "price_source": "fill"}
+        stop = row("AAA", "SELL", 100, 9, "STOP_HIT", 3)                  # written from the broker's fill
+        backfill = row("CCC", "BUY", 10, 5, "RECONCILE_BACKFILL", 0)
+        t1 = row("BBB", "SELL", 20, 22, "T1_PARTIAL", 2)                  # logged at decision time, not yet matched
+        self.assertEqual(tr.reconstruct([planned, matched, stop, backfill, t1])["quality"]["plan_priced"], 2)
+        self.assertEqual(tr.reconstruct([matched, stop, backfill])["quality"]["plan_priced"], 0)
+
     def test_zero_or_missing_prices_and_quantities_are_skipped(self):
         rows = [row("AAA", "BUY", 0, 10, "FILL_RS_MOMENTUM"), row("AAA", "BUY", 10, None, "FILL_RS_MOMENTUM")]
         self.assertEqual(tr.reconstruct(rows)["trades"], [])
