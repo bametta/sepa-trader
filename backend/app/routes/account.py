@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from ..database import get_db, get_current_user, get_all_user_settings
 from ..config import settings as global_settings
 from .. import alpaca_client as alp
+from .. import account_pnl
 from ..utils import sf as _sf
 from ..crypto import decrypt as _dec
 
@@ -79,7 +80,13 @@ def _fetch_account_data(client, name: str, mode: str) -> dict | None:
         slug = name.lower().replace(" ", "_")
         deposit_key = f"total_deposited_{mode}_{slug}"
 
+        # Deposit-adjusted profit from the broker's own transfer records. The portfolio-history figure above counts
+        # a withdrawal as a loss, so it is only the fallback (no transfer records, or the broker call failed).
+        adjusted = account_pnl.account_pnl(client, f"{mode}:{name}:{getattr(acct, 'id', '')}", equity)
+        pnl_fields = adjusted or {"total_pnl": total_pl, "pnl_basis": "portfolio_history"}
+
         return {
+            **pnl_fields,
             "name":              name,
             "mode":              mode,
             "deposit_key":       deposit_key,
