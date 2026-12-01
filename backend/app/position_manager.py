@@ -2245,7 +2245,21 @@ def reconcile_db_vs_alpaca(db: Session, mode: str, user_id: int | None = None) -
             """),
             {"mode": mode},
         ).fetchall()
-        db_syms_any_age = {r[0] for r in all_open} | db_syms
+        # A partial exit (T1_PARTIAL) is a later SELL, so the BUY above looks closed although part of the position
+        # is still held. Count a symbol as known while its BUY quantity still exceeds its SELL quantity.
+        net_open = db.execute(
+            text("""
+                SELECT symbol
+                FROM trade_log
+                WHERE mode = :mode
+                GROUP BY symbol
+                HAVING SUM(CASE WHEN action = 'BUY'  THEN COALESCE(qty, 0)
+                                WHEN action = 'SELL' THEN -COALESCE(qty, 0)
+                                ELSE 0 END) > 0.0001
+            """),
+            {"mode": mode},
+        ).fetchall()
+        db_syms_any_age = {r[0] for r in all_open} | {r[0] for r in net_open} | db_syms
     except Exception as exc:
         logger.error("reconcile_db_vs_alpaca [%s]: db fetch failed: %s", mode, exc)
         return {"drift": False, "error": str(exc)}
