@@ -148,7 +148,7 @@ class TwoFAVerifyBody(BaseModel):
 
 @router.post("/login/2fa")
 def login_2fa(body: TwoFAVerifyBody, response: Response, db: Session = Depends(get_db)):
-    from jose import JWTError
+    from jwt import PyJWTError as JWTError
     try:
         payload = decode_token(body.temp_token)
         if payload.get("type") != "2fa_pending":
@@ -192,7 +192,7 @@ def logout(response: Response):
 def refresh(response: Response, refresh_token: str | None = Cookie(None), db: Session = Depends(get_db)):
     if not refresh_token:
         raise HTTPException(401, "No refresh token")
-    from jose import JWTError
+    from jwt import PyJWTError as JWTError
     try:
         payload = decode_token(refresh_token)
         if payload.get("type") != "refresh":

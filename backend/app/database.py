@@ -1,5 +1,5 @@
 from fastapi import Cookie, Depends, HTTPException
-from jose import JWTError
+from jwt import PyJWTError as JWTError
 from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, declarative_base, Session
 
