@@ -863,6 +863,23 @@ async def _savings_dip_alert_job():
     await asyncio.get_running_loop().run_in_executor(None, _savings_dip_alerts)
 
 
+def _coverage_watch() -> None:
+    """Alert once per broker entry the bot's trade log has no record of (see coverage_watch.py)."""
+    from . import coverage_watch
+    from . import telegram_alerts as tg
+    db = SessionLocal()
+    try:
+        coverage_watch.run_watch(db, tg.send_sync)
+    except Exception as exc:
+        logger.error("coverage watch failed: %s", exc)
+    finally:
+        db.close()
+
+
+async def _coverage_watch_job():
+    await asyncio.get_running_loop().run_in_executor(None, _coverage_watch)
+
+
 def _sync_broker_fills() -> None:
     """Copy new broker fills into broker_fills (idempotent). Read-only toward the broker."""
     from . import fills_sync
@@ -1367,6 +1384,15 @@ def start_scheduler():
         _savings_month_end_job,
         CronTrigger(day_of_week="mon-fri", hour=9, minute=20, timezone="America/New_York"),
         id="savings_month_end_reminder",
+        replace_existing=True,
+    )
+
+    # Log-gap watch: weekdays 5:15 PM ET (after the fills sync). One message per broker entry the bot's own trade
+    # log has no record of, so a silent bookkeeping failure cannot go unnoticed again. Message only.
+    scheduler.add_job(
+        _coverage_watch_job,
+        CronTrigger(day_of_week="mon-fri", hour=17, minute=15, timezone="America/New_York"),
+        id="coverage_watch",
         replace_existing=True,
     )
 
