@@ -55,7 +55,8 @@ function GroupTable({ title, data, note }) {
 
 export default function TradeReview() {
   const [mode, setMode] = useState('live')            // real money first; paper is the other, clearly labelled view
-  const q = useQuery(['trade-review', mode], () => fetchTradeReview(mode), { retry: false, staleTime: 5 * 60000 })
+  const [view, setView] = useState('auto')            // auto = the broker's fills; 'log' = the bot's own log
+  const q = useQuery(['trade-review', mode, view], () => fetchTradeReview(mode, view), { retry: false, staleTime: 5 * 60000 })
   const r = q.data
 
   return (
@@ -70,7 +71,9 @@ export default function TradeReview() {
             {m === 'live' ? 'REAL MONEY · live account' : 'PAPER · simulated'}
           </button>
         ))}
-        <span className="text-[11px] text-slate-500">Trade post-mortem, rebuilt from the trade log. Read-only.</span>
+        <span className="text-[11px] text-slate-500">
+          Trade post-mortem, rebuilt from {r?.source === 'trade_log' ? "the bot's trade log" : "the broker's own fills"}. Read-only.
+        </span>
       </div>
 
       <div className={`rounded-lg border px-4 py-2 text-xs font-semibold ${mode === 'live'
@@ -80,6 +83,29 @@ export default function TradeReview() {
           ? 'REAL MONEY: results from your live Alpaca account.'
           : 'PAPER TRADING: simulated money. These results are NOT real profits or losses.'}
       </div>
+
+      {r && !r.empty && r.source === 'broker_fills' && r.coverage && (
+        <div className="card p-3 text-[11px] text-slate-400 space-y-1 border border-sky-500/20">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="font-semibold text-sky-200">Source: the broker's own fills ({r.coverage.fills} fills, {r.coverage.symbols} symbols)</span>
+            <button className="underline text-slate-400 hover:text-slate-200" onClick={() => setView('log')}>Show the bot's log instead</button>
+          </div>
+          <div>
+            {r.coverage.trades_not_in_log > 0
+              ? <>The bot's own log never recorded <span className="text-amber-300 font-semibold">{r.coverage.trades_not_in_log} of {r.coverage.trades}</span> of these trades
+                  ({r.coverage.wins_not_in_log} winners, net <span className={r.coverage.pnl_not_in_log >= 0 ? 'text-emerald-300' : 'text-red-300'}>{usd(r.coverage.pnl_not_in_log)}</span>),
+                  so a review built from the log alone would have been wrong.</>
+              : 'Every trade also appears in the bot\'s own log.'}
+            {r.fills_synced_at ? ` Last synced ${new Date(r.fills_synced_at).toLocaleString()}.` : ''}
+          </div>
+        </div>
+      )}
+      {r && !r.empty && r.source === 'trade_log' && r.fills_available && (
+        <div className="card p-3 text-[11px] text-amber-200 border border-amber-500/30 flex items-center justify-between gap-2 flex-wrap">
+          <span>Showing the bot's own log, which can miss trades. The broker's fills are the reliable record.</span>
+          <button className="underline text-slate-300 hover:text-white" onClick={() => setView('auto')}>Show the broker's fills</button>
+        </div>
+      )}
 
       {q.isLoading && <div className="card h-40 animate-pulse" />}
       {q.isError && <div className="card p-6 text-sm text-slate-500">The review could not be built right now.</div>}
@@ -134,13 +160,18 @@ export default function TradeReview() {
             {acct.equity != null && (() => {
               const ret = r.account_return_pct
               const emptyAcct = r.account_return_basis === 'realized_only'
+              const fromBroker = r.account_return_basis === 'broker_cashflows'
+              const adj = acct.pnl || {}
               return (
                 <div className="card p-4 space-y-2">
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                     <Stat title={mode === 'live' ? 'Live account value' : 'Paper account value'} value={usd(acct.equity)}
-                          sub={emptyAcct ? 'empty: funds were taken out' : (acct.deposited ? `deposited ${usd(acct.deposited)}` : null)} />
-                    <Stat title={emptyAcct ? 'Realized result vs deposits' : 'Account return'} value={pp(ret)} cls={tone(ret)}
-                          sub={emptyAcct ? 'approximate: closed trades only' : 'includes open positions'} />
+                          sub={fromBroker ? `put in ${usd(adj.deposits_total)} · taken out ${usd(adj.withdrawals_total)}`
+                            : emptyAcct ? 'empty: funds were taken out' : (acct.deposited ? `deposited ${usd(acct.deposited)}` : null)} />
+                    <Stat title={fromBroker ? 'Profit on money put in' : emptyAcct ? 'Realized result vs deposits' : 'Account return'}
+                          value={pp(ret)} cls={tone(ret)}
+                          sub={fromBroker ? `${usd(adj.total_pnl)} after deposits and withdrawals`
+                            : emptyAcct ? 'approximate: closed trades only' : 'includes open positions'} />
                     <Stat title="S&P 500, same period" value={pp(r.benchmark_pct)} cls={tone(r.benchmark_pct)} sub="price only" />
                     <Stat title="Versus the index" value={ret != null && r.benchmark_pct != null ? pp(ret - r.benchmark_pct) : '—'}
                           cls={tone((ret ?? 0) - (r.benchmark_pct ?? 0))} sub="percentage points" />
@@ -205,6 +236,14 @@ export default function TradeReview() {
 
             <div className="card p-4 text-[11px] text-slate-500 space-y-1">
               <div className="text-[10px] font-bold uppercase tracking-widest">Data quality</div>
+              {r.source === 'broker_fills' ? (
+                <div>
+                  Built from {r.quality.rows} broker fills: prices and quantities are what actually traded.
+                  {r.quality.unmatched_sells > 0 ? ` ${r.quality.unmatched_sells} sale(s) had no matching buy (a position that predates the history) and were not counted.` : ''}
+                  {r.open_partial?.length ? ` ${r.open_partial.length} position(s) were partly sold and are not counted as closed trades.` : ''}
+                  {' '}The "not in the bot's log" setup means the bot's own log has no record of the entry.
+                </div>
+              ) : (
               <div>
                 {r.quality.rows} log rows. {r.quality.backfill_rows} were bookkeeping "reconcile" entries, of which {r.quality.backfill_ignored} were
                 duplicates or already-tracked positions and were ignored. {r.quality.unmatched_sells} sale(s) had no matching buy in the log and were not counted.
@@ -213,6 +252,7 @@ export default function TradeReview() {
                   ? ` ${r.quality.plan_priced} log row(s) still use the price the bot planned rather than the broker's actual fill, so results built on them can be a little off; they are corrected automatically once matched to a fill.`
                   : r.quality.plan_priced === 0 ? " Every price in the log is the broker's actual fill." : ''}
               </div>
+              )}
               <div>Small sample: a few dozen trades cannot prove or disprove an edge. Planning aid, not financial advice.</div>
             </div>
           </>

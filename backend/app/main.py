@@ -192,6 +192,26 @@ def _run_migrations():
         # Where a trade's price came from: 'fill' = the broker's actual fill, 'plan' = planned price (no fill found),
         # NULL = logged at order time and not yet matched to a fill (settled by position_manager.settle_fill_prices).
         db.execute(text("ALTER TABLE trade_log ADD COLUMN IF NOT EXISTS price_source VARCHAR(10)"))
+        # The broker's own fills (see fills_sync.py): the source of truth for what was actually traded.
+        db.execute(text("""
+            CREATE TABLE IF NOT EXISTS broker_fills (
+                id           SERIAL PRIMARY KEY,
+                user_id      INTEGER NOT NULL REFERENCES users(id),
+                mode         VARCHAR(10) NOT NULL,
+                activity_id  VARCHAR(64) NOT NULL,
+                symbol       VARCHAR(16) NOT NULL,
+                side         VARCHAR(4)  NOT NULL,
+                qty          NUMERIC(16,4) NOT NULL,
+                price        NUMERIC(16,4) NOT NULL,
+                filled_at    TIMESTAMPTZ NOT NULL,
+                order_id     VARCHAR(64),
+                order_type   VARCHAR(20),
+                order_class  VARCHAR(20),
+                synced_at    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                UNIQUE (user_id, mode, activity_id)
+            )
+        """))
+        db.execute(text("CREATE INDEX IF NOT EXISTS broker_fills_lookup_idx ON broker_fills (user_id, mode, filled_at)"))
 
         # ── Add user_id FK to trading tables (idempotent) ────────────────────
         for table in ("weekly_plan", "trade_log", "signal_log", "ai_analysis_log"):
