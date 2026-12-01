@@ -30,7 +30,8 @@ def setup_name(trigger: str) -> str:
     t = (trigger or "unknown").upper()
     if t.startswith("FILL_"):
         t = t[5:]
-    return {"RECONCILE_BACKFILL": "unknown (backfilled)", "MONDAY_OPEN": "MONDAY_OPEN"}.get(t, t)
+    return {"RECONCILE_BACKFILL": "unknown (backfilled)", "MONDAY_OPEN": "MONDAY_OPEN",
+            "UNLOGGED": "not in the bot's log"}.get(t, t)
 
 
 def hold_bucket(days: int) -> str:

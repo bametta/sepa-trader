@@ -7,7 +7,7 @@ from datetime import date
 
 from sqlalchemy import text
 
-from . import trade_review
+from . import account_pnl, fills_review, trade_review
 from .database import get_all_user_settings
 
 logger = logging.getLogger(__name__)
@@ -20,6 +20,17 @@ def _load_rows(db, uid: int, mode: str) -> list[dict]:
         {"m": mode, "u": uid}).fetchall()
     return [{"id": r[0], "symbol": r[1], "action": r[2], "qty": float(r[3] or 0), "price": float(r[4] or 0),
              "trigger": r[5], "created_at": r[6], "price_source": r[7]} for r in rows]
+
+
+def _load_fills(db, uid: int, mode: str) -> tuple[list[dict], object]:
+    """The broker's fills as stored by fills_sync, and when they were last synced."""
+    rows = db.execute(
+        text("""SELECT symbol, side, qty, price, filled_at, order_type, synced_at, order_id FROM broker_fills
+                WHERE user_id = :u AND mode = :m ORDER BY filled_at, id"""),
+        {"u": uid, "m": mode}).fetchall()
+    fills = [{"symbol": r[0], "side": r[1], "qty": float(r[2]), "price": float(r[3]), "filled_at": r[4],
+              "order_type": r[5], "order_id": r[7]} for r in rows]
+    return fills, (max(r[6] for r in rows) if rows else None)
 
 
 def _index_context(first_day: date):
@@ -64,9 +75,12 @@ def _account(db, uid: int, mode: str, is_admin: bool) -> dict:
         from .routes.account import _resolve_alpaca_client
         settings = get_all_user_settings(db, uid)
         client = _resolve_alpaca_client(settings, mode, is_admin)
-        equity = float(client.get_account().equity)
+        acct = client.get_account()
+        equity = float(acct.equity)
         deposited = float(settings.get(f"total_deposited_{mode}_main") or 0)
         out = {"equity": round(equity, 2), "deposited": round(deposited, 2)}
+        # profit after the deposits and withdrawals the broker recorded (None when it has no transfer records)
+        out["pnl"] = account_pnl.account_pnl(client, f"{mode}:Main:{getattr(acct, 'id', '')}", equity)
         out["open_positions"] = [
             {"symbol": p.symbol, "qty": float(p.qty), "entry": float(p.avg_entry_price),
              "price": float(p.current_price), "unrealized_pl": round(float(p.unrealized_pl), 2),
@@ -78,15 +92,32 @@ def _account(db, uid: int, mode: str, is_admin: bool) -> dict:
     return out
 
 
-def review(db, uid: int, mode: str, is_admin: bool = False) -> dict:
-    rows = _load_rows(db, uid, mode)
+def review(db, uid: int, mode: str, is_admin: bool = False, source: str = "auto") -> dict:
+    """source: 'auto' (broker fills when any are stored, else the bot's log), 'broker', or 'log'."""
+    log_rows = _load_rows(db, uid, mode)
+    fills, synced_at = _load_fills(db, uid, mode) if source in ("auto", "broker") else ([], None)
+    use_broker = bool(fills)
+    rows = fills_review.rows_from_fills(fills, log_rows) if use_broker else log_rows
     if not rows:
         return {"mode": mode, "empty": True}
     first = min(r["created_at"] for r in rows).date()
     regime_fn, bench_pct, regime_now = _index_context(first)
     account = _account(db, uid, mode, is_admin)
-    out = trade_review.build_review(rows, regime_fn=regime_fn, benchmark_pct=bench_pct,
-                                    account=account if account else None)
+    adjusted = (account or {}).get("pnl")
+    if adjusted and adjusted.get("return_pct") is not None:
+        # the honest return: profit after deposits and withdrawals, from the broker's own transfer records
+        out = trade_review.build_review(rows, regime_fn=regime_fn, benchmark_pct=bench_pct,
+                                        account_return_pct=adjusted["return_pct"])
+        out["account_return_basis"] = "broker_cashflows"
+    else:
+        out = trade_review.build_review(rows, regime_fn=regime_fn, benchmark_pct=bench_pct,
+                                        account=account if account else None)
     out.update(mode=mode, empty=False, account=account, benchmark_pct=bench_pct, regime_now=regime_now,
-               generated=date.today().isoformat())
+               generated=date.today().isoformat(), source="broker_fills" if use_broker else "trade_log")
+    if use_broker:
+        trades = trade_review.reconstruct(rows)["trades"]
+        out["coverage"] = fills_review.coverage(trades, fills, log_rows)
+        out["fills_synced_at"] = synced_at.isoformat() if synced_at else None
+    else:
+        out["fills_available"] = bool(_load_fills(db, uid, mode)[0]) if source == "log" else False
     return out

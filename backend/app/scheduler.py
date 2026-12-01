@@ -1,7 +1,7 @@
 import asyncio
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytz
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -863,6 +863,22 @@ async def _savings_dip_alert_job():
     await asyncio.get_running_loop().run_in_executor(None, _savings_dip_alerts)
 
 
+def _sync_broker_fills() -> None:
+    """Copy new broker fills into broker_fills (idempotent). Read-only toward the broker."""
+    from . import fills_sync
+    db = SessionLocal()
+    try:
+        fills_sync.sync_all(db)
+    except Exception as exc:
+        logger.error("fills sync failed: %s", exc)
+    finally:
+        db.close()
+
+
+async def _fills_sync_job():
+    await asyncio.get_running_loop().run_in_executor(None, _sync_broker_fills)
+
+
 async def _ira_watchdog():
     """
     Weekdays 10:30 AM ET. For each user with ira_enabled=true, runs the IRA
@@ -1359,6 +1375,22 @@ def start_scheduler():
         _savings_dip_alert_job,
         CronTrigger(day_of_week="mon-fri", hour=16, minute=30, timezone="America/New_York"),
         id="savings_dip_alert",
+        replace_existing=True,
+    )
+
+    # Broker fills ledger: every 15 minutes, and once shortly after startup, copy new fills from Alpaca into
+    # broker_fills so the trade history never depends on the bot's own bookkeeping (see fills_sync.py).
+    scheduler.add_job(
+        _fills_sync_job,
+        CronTrigger(minute="*/15"),
+        id="fills_sync",
+        replace_existing=True,
+    )
+    scheduler.add_job(
+        _fills_sync_job,
+        "date",
+        run_date=datetime.now(pytz.utc) + timedelta(seconds=45),
+        id="fills_sync_startup",
         replace_existing=True,
     )
 
