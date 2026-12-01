@@ -4,7 +4,7 @@ Pre-trade gate runs before every buy. Live <$10K accounts use conservative limit
 """
 import logging
 import pytz
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 from .database import get_setting, set_setting, get_user_setting as _gus
@@ -2007,8 +2007,8 @@ def _log_alpaca_side_sell(db: Session, sym: str, mode: str) -> bool:
                     continue
                 db.execute(
                     text("""
-                        INSERT INTO trade_log (symbol, action, qty, price, trigger, mode, created_at)
-                        VALUES (:s, 'SELL', :q, :p, :t, :m, COALESCE(NULLIF(:ts,'')::timestamptz, NOW()))
+                        INSERT INTO trade_log (symbol, action, qty, price, trigger, mode, created_at, price_source)
+                        VALUES (:s, 'SELL', :q, :p, :t, :m, COALESCE(NULLIF(:ts,'')::timestamptz, NOW()), 'fill')
                     """),
                     {"s": sym, "q": qty, "p": price,
                      "t": f"CORPORATE_ACTION:{act_type}", "m": mode, "ts": ts or ""},
@@ -2106,8 +2106,8 @@ def _log_alpaca_side_sell(db: Session, sym: str, mode: str) -> bool:
         trigger = _trigger_from_order_type(str(getattr(fill, "order_type", "") or ""))
         db.execute(
             text("""
-                INSERT INTO trade_log (symbol, action, qty, price, trigger, mode, created_at)
-                VALUES (:s, 'SELL', :q, :p, :t, :m, :ts)
+                INSERT INTO trade_log (symbol, action, qty, price, trigger, mode, created_at, price_source)
+                VALUES (:s, 'SELL', :q, :p, :t, :m, :ts, 'fill')
             """),
             {"s": sym, "q": qty, "p": price, "t": trigger, "m": mode, "ts": ts},
         )
@@ -2120,6 +2120,104 @@ def _log_alpaca_side_sell(db: Session, sym: str, mode: str) -> bool:
     if inserted:
         db.commit()
     return inserted > 0
+
+
+def settle_fill_prices(db: Session, mode: str, since_days: int = 30, dry_run: bool = False) -> dict:
+    """Replace planned prices in trade_log with the broker's actual fills.
+
+    Entries and a few exits (T1 partial, time stop, stage-2 exit) are logged when the order is placed, at the planned
+    price; the fill can differ (slippage, market orders, partial fills). For each such row (price_source IS NULL) this
+    finds the broker's filled order that belongs to it (see fill_settlement) and writes its real price and quantity,
+    marking the row price_source = 'fill'. Rows written from fills already (stops, targets, manual, backfills) are
+    just labelled. A row with no matching fill after the wait window is labelled 'plan' (planned price kept) so it is
+    not searched forever. Idempotent; a broker error on one symbol leaves its rows for the next cycle.
+
+    dry_run=True changes nothing and returns what would change (use since_days=400 to review all history first).
+    """
+    from . import fill_settlement as fsl
+
+    summary = {"checked": 0, "settled": 0, "unmatched": 0, "marked_plan": 0, "labelled_fill": 0,
+               "errors": [], "changes": [], "dry_run": dry_run}
+    cutoff = {"mode": mode, "d": int(since_days)}
+    pending = db.execute(
+        text("""
+            SELECT id, symbol, action, qty, price, created_at, trigger
+            FROM trade_log
+            WHERE mode = :mode AND price_source IS NULL AND created_at >= NOW() - make_interval(days => :d)
+            ORDER BY created_at, id
+        """),
+        cutoff,
+    ).fetchall()
+
+    to_settle, already_fill = {}, []
+    for r in pending:
+        rid, sym, side, qty, price, created, trig = r
+        if fsl.is_fill_priced_trigger(trig):
+            already_fill.append(rid)                                   # written from a fill: just label it
+            continue
+        to_settle.setdefault((sym, side), []).append(
+            {"id": rid, "qty": float(qty or 0), "price": float(price or 0), "created_at": created})
+        summary["checked"] += 1
+
+    if already_fill and not dry_run:
+        db.execute(text("UPDATE trade_log SET price_source = 'fill' WHERE id = ANY(:ids) AND price_source IS NULL"),
+                   {"ids": already_fill})
+        summary["labelled_fill"] = len(already_fill)
+
+    window_days = min(int(since_days) + fsl.MAX_WAIT.days + 5, 400)
+    now = datetime.now(timezone.utc)
+    for (sym, side), rows in to_settle.items():
+        try:
+            orders = alp.find_recent_fills(mode, sym, side, days=window_days)
+        except Exception as exc:
+            summary["errors"].append(f"{sym} {side}: {exc}")
+            continue                                                    # leave its rows for the next cycle
+        fills = []
+        for o in orders or []:
+            try:
+                filled_at = getattr(o, "filled_at", None)
+                fills.append({"id": str(getattr(o, "id", "") or f"{filled_at}|{o.filled_qty}"),
+                              "filled_at": filled_at, "qty": float(o.filled_qty), "price": float(o.filled_avg_price)})
+            except (TypeError, ValueError, AttributeError):
+                continue
+        fills = [f for f in fills if f["filled_at"] is not None and f["price"] > 0]
+        settled_rows = db.execute(
+            text("""
+                SELECT qty, created_at FROM trade_log
+                WHERE mode = :mode AND symbol = :sym AND action = :side
+                  AND (price_source = 'fill' OR trigger IN ('RECONCILE_BACKFILL', 'STOP_HIT', 'TARGET_HIT', 'MANUAL')
+                       OR trigger LIKE 'CORPORATE_ACTION%')
+            """),
+            {"mode": mode, "sym": sym, "side": side},
+        ).fetchall()
+        plan = fsl.plan_settlements(rows, fills, [{"qty": float(q or 0), "created_at": c} for q, c in settled_rows])
+
+        for c in plan["changes"]:
+            summary["changes"].append({"id": c["id"], "symbol": sym, "side": side, "old_price": c["old_price"],
+                                       "price": c["price"], "old_qty": c["old_qty"], "qty": c["qty"]})
+            if not dry_run:
+                db.execute(
+                    text("UPDATE trade_log SET price = :p, qty = :q, price_source = 'fill' "
+                         "WHERE id = :id AND price_source IS NULL"),
+                    {"p": c["price"], "q": c["qty"], "id": c["id"]},
+                )
+        summary["settled"] += len(plan["changes"])
+        summary["unmatched"] += len(plan["unmatched"])
+
+        # Rows older than the wait window with no fill: keep the planned price, label it, stop searching.
+        stale = [r["id"] for r in rows if r["id"] in set(plan["unmatched"])
+                 and r["created_at"] is not None and now - r["created_at"] > fsl.MAX_WAIT + timedelta(days=1)]
+        if stale and not dry_run:
+            db.execute(text("UPDATE trade_log SET price_source = 'plan' WHERE id = ANY(:ids) AND price_source IS NULL"),
+                       {"ids": stale})
+        summary["marked_plan"] += len(stale)
+
+    if not dry_run:
+        db.commit()
+    if summary["settled"] or summary["errors"]:
+        logger.info("settle_fill_prices [%s]: settled=%d unmatched=%d marked_plan=%d errors=%d",
+                    mode, summary["settled"], summary["unmatched"], summary["marked_plan"], len(summary["errors"]))
+    return summary
 
 
 def backfill_missing_sells(db: Session, mode: str) -> dict:
@@ -2206,6 +2304,16 @@ def reconcile_db_vs_alpaca(db: Session, mode: str, user_id: int | None = None) -
         backfill_missing_sells(db, mode)
     except Exception as exc:
         logger.warning("reconcile_db_vs_alpaca [%s]: backfill failed: %s", mode, exc)
+
+    # Entries and a few exits are logged at order time with the planned price: replace it with the actual fill.
+    try:
+        settle_fill_prices(db, mode)
+    except Exception as exc:
+        logger.warning("reconcile_db_vs_alpaca [%s]: fill-price settlement failed: %s", mode, exc)
+        try:
+            db.rollback()
+        except Exception:
+            pass
 
     try:
         rows = db.execute(
@@ -2392,10 +2500,10 @@ def reconcile_db_vs_alpaca(db: Session, mode: str, user_id: int | None = None) -
                 db.execute(
                     text("""
                         INSERT INTO trade_log
-                            (symbol, action, qty, price, trigger, mode, created_at)
+                            (symbol, action, qty, price, trigger, mode, created_at, price_source)
                         VALUES
                             (:s, 'BUY', :q, :p, 'RECONCILE_BACKFILL', :m,
-                             COALESCE(:ts, NOW()))
+                             COALESCE(:ts, NOW()), 'fill')
                     """),
                     {"s": sym, "q": qty, "p": px, "m": mode, "ts": ts},
                 )

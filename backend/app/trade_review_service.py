@@ -15,11 +15,11 @@ logger = logging.getLogger(__name__)
 
 def _load_rows(db, uid: int, mode: str) -> list[dict]:
     rows = db.execute(
-        text("""SELECT id, symbol, action, qty, price, trigger, created_at FROM trade_log
+        text("""SELECT id, symbol, action, qty, price, trigger, created_at, price_source FROM trade_log
                 WHERE mode = :m AND (user_id = :u OR user_id IS NULL) ORDER BY created_at, id"""),
         {"m": mode, "u": uid}).fetchall()
     return [{"id": r[0], "symbol": r[1], "action": r[2], "qty": float(r[3] or 0), "price": float(r[4] or 0),
-             "trigger": r[5], "created_at": r[6]} for r in rows]
+             "trigger": r[5], "created_at": r[6], "price_source": r[7]} for r in rows]
 
 
 def _index_context(first_day: date):
