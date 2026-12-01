@@ -121,7 +121,7 @@ export default function NextDollar() {
   const q = useQuery('waterfall', fetchWaterfall, { retry: false, staleTime: 60000 })
   const [open, setOpen] = useState(false)
   const w = q.data
-  const reload = () => qc.invalidateQueries('waterfall')
+  const reload = () => { qc.invalidateQueries('waterfall'); qc.invalidateQueries('ira-contrib') }   // the IRA tab reads the same ledgers
 
   return (
     <div className="card p-4 space-y-3">

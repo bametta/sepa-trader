@@ -6,7 +6,7 @@ import { useQuery, useMutation, useQueryClient } from 'react-query'
 import {
   fetchIRAStatus, fetchIRATarget, fetchIRAHistory, runIRARebalance,
   fetchIRAPlan, runIRABacktest, setIRAHalt,
-  fetchIRAContributions, addIRAContribution, deleteIRAContribution, fetchIRAHistoricalStress,
+  fetchIRAContributions, addIRAContribution, deleteIRAContribution, fetchIRAHistoricalStress, fetchWaterfall,
 } from '../api/client'
 
 const usd = v => v != null ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(v) : '—'
@@ -234,17 +234,43 @@ function StressSection({ plan }) {
 
 function ContributionsCard() {
   const qc = useQueryClient()
-  const q = useQuery('ira-contrib', fetchIRAContributions, { retry: false })
+  const [owner, setOwner] = useState('me')                       // whose Roth IRA ledger: yours or your spouse's
+  const household = useQuery('waterfall', fetchWaterfall, { retry: false, staleTime: 60000 })
+  const hasSpouse = !!household.data?.inputs?.has_spouse
+  const who = hasSpouse ? owner : 'me'
+  const q = useQuery(['ira-contrib', who], () => fetchIRAContributions(who), { retry: false })
   const today = new Date().toISOString().slice(0, 10)
   const [form, setForm] = useState({ amount: '', contributed_on: today, tax_year: new Date().getFullYear(), note: '' })
-  const refresh = data => { qc.setQueryData('ira-contrib', data); qc.invalidateQueries('ira-plan') }
+  const refresh = data => {
+    qc.setQueryData(['ira-contrib', who], data)
+    if (who === 'me') qc.invalidateQueries('ira-plan')          // the plan is built on your contributions only
+    qc.invalidateQueries('waterfall')                            // the next-dollar view reads the same ledgers
+  }
   const add = useMutation(addIRAContribution, { onSuccess: d => { refresh(d); setForm(f => ({ ...f, amount: '', note: '' })) } })
   const del = useMutation(deleteIRAContribution, { onSuccess: refresh })
   const d = q.data
 
   return (
     <div className="card space-y-3">
-      <div className="text-slate-100 font-semibold">Contributions &amp; IRS limit</div>
+      <div className="flex items-center justify-between gap-2">
+        <div className="text-slate-100 font-semibold">Contributions &amp; IRS limit{who === 'spouse' ? ' · hers' : ''}</div>
+        {hasSpouse && (
+          <div className="inline-flex rounded-md border border-white/[0.1] overflow-hidden text-xs" role="group" aria-label="Whose IRA">
+            {[['me', 'Mine'], ['spouse', 'Hers']].map(([k, label]) => (
+              <button key={k} type="button" aria-pressed={who === k} onClick={() => setOwner(k)}
+                      className={`px-3 py-1 ${who === k ? 'bg-indigo-500/30 text-indigo-100' : 'text-slate-400 hover:text-slate-200'}`}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {who === 'spouse' && (
+        <div className="text-[11px] text-slate-500">
+          Her Roth IRA is held elsewhere and tracked by hand. Record her deposits here; her limit uses her own age and the
+          same joint income rules.
+        </div>
+      )}
       {q.isError && <div className="text-sm text-red-400">{errMsg(q.error)}</div>}
       {d?.years.map(y => (
         <div key={y.year} className={`rounded-lg border p-3 space-y-1 ${y.excess > 0 ? 'border-red-500/50' : 'border-white/[0.08]'}`}>
@@ -277,7 +303,7 @@ function ContributionsCard() {
       ))}
 
       <form className="grid grid-cols-2 md:grid-cols-5 gap-2 items-end"
-            onSubmit={e => { e.preventDefault(); add.mutate({ amount: parseFloat(form.amount), contributed_on: form.contributed_on, tax_year: parseInt(form.tax_year, 10), note: form.note }) }}>
+            onSubmit={e => { e.preventDefault(); add.mutate({ owner: who, amount: parseFloat(form.amount), contributed_on: form.contributed_on, tax_year: parseInt(form.tax_year, 10), note: form.note }) }}>
         <label className="text-[10px] uppercase tracking-wider text-slate-500">Amount $
           <input className="input w-full" type="number" min="0.01" step="0.01" required value={form.amount}
                  onChange={e => setForm({ ...form, amount: e.target.value })} />

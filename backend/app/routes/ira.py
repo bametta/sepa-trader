@@ -221,9 +221,11 @@ def ira_add_contribution(body: ContribBody, current_user: dict = Depends(get_cur
 def ira_delete_contribution(cid: int, current_user: dict = Depends(get_current_user),
                             db: Session = Depends(get_db)):
     from .. import ira_contributions as ic
-    if not ic.delete_contribution(db, current_user["id"], cid):
+    uid = current_user["id"]
+    owner = ic.contribution_owner(db, uid, cid)          # return that person's summary, not always yours
+    if owner is None or not ic.delete_contribution(db, uid, cid):
         raise HTTPException(404, "contribution_not_found")
-    return ic.summary(db, current_user["id"])
+    return ic.summary(db, uid, owner=owner)
 
 
 @router.get("/stress/historical")
