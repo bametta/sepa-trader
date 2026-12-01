@@ -28,6 +28,27 @@ services:
     networks:
       - internal
 
+  # Logical backup of the database: a dump at start (so right after each deploy) and then every 24 h, 30 days kept.
+  # Set BACKUP_DIR in .env to a folder on a DIFFERENT volume from the database, and BACKUP_USER to your NAS user's
+  # uid:gid so the files belong to you (they are readable only by that user). See db/backup.sh.
+  db-backup:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    user: "${BACKUP_USER:-1026:100}"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${DB_PASSWORD}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID}
+    volumes:
+      - ./db/backup.sh:/backup.sh:ro
+      - ${BACKUP_DIR:-./backups}:/backups
+    entrypoint: ["/bin/sh", "/backup.sh"]
+    networks:
+      - internal
+
   backend:
     image: njohbillie/sepa-trader-backend:${IMAGE_TAG}
     restart: unless-stopped
