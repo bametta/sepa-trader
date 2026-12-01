@@ -65,8 +65,12 @@ def get_config(db: Session, user_id: int) -> dict:
         tilt = float(g("ira_tilt_max_pp", "5"))
     except ValueError:
         tilt = 5.0
+    # ira_enabled: "false" = manual only; "buy_only" = the weekly job may BUY with new settled cash but never sells
+    # (sells always wait for you); "true" = full auto, buys and sells. Anything unrecognised means off.
+    auto = (g("ira_enabled", "false") or "false").strip().lower()
     return {
-        "enabled":       g("ira_enabled", "false").lower() == "true",
+        "enabled":       auto in ("true", "buy_only"),
+        "auto_sells":    auto == "true",
         "halted":        g("ira_halt", "false").lower() == "true",
         "trend_overlay": g("ira_trend_overlay", "true").lower() != "false",
         "tilt_pp":       max(0.0, min(10.0, tilt)),
@@ -409,7 +413,10 @@ def plan_rebalance(snapshot: dict, target: dict, threshold_pct: float,
     return sells + capped
 
 
-def execute_plan(db: Session, user_id: int, orders: list[dict]) -> list[dict]:
+def execute_plan(db: Session, user_id: int, orders: list[dict], allow_sells: bool = True) -> list[dict]:
+    if not allow_sells and any(o.get("side") != "buy" for o in orders):
+        # Hard stop before the broker is touched: the buy-only automatic path must never send a sell.
+        raise ValueError("sell orders are not allowed in buy-only mode")
     from alpaca.trading.requests import MarketOrderRequest
     from alpaca.trading.enums import OrderSide, TimeInForce
     configure_client(db, user_id)
@@ -483,12 +490,22 @@ def _problems(results: list[dict]) -> list[str]:
     return out
 
 
-def _execute_and_verify(db: Session, user_id: int, plan: list[dict], regime: str) -> tuple[list[dict], bool]:
-    results = execute_plan(db, user_id, plan)
+def _execute_and_verify(db: Session, user_id: int, plan: list[dict], regime: str,
+                        buy_only: bool = False) -> tuple[list[dict], bool]:
+    if buy_only:
+        plan = [o for o in plan if o["side"] == "buy"]        # belt and braces: never a sell on the automatic path
+        if not plan:
+            return [], False
+    results = execute_plan(db, user_id, plan, allow_sells=not buy_only)
     verify_orders(alp.get_client(MODE), results)
     problems = _problems(results)
+    label = "IRA auto-buy" if buy_only else "IRA rebalance"
     if problems:
-        _alert("IRA rebalance needs attention:\n" + "\n".join(problems[:8]), "URGENT")
+        _alert(f"{label} needs attention:\n" + "\n".join(problems[:8]), "URGENT")
+    elif buy_only:
+        spent = sum(float(r.get("notional") or 0) for r in results)
+        _alert(f"IRA auto-buy filled: {len(results)} buy order(s), about ${spent:,.0f} invested, regime {regime}. "
+               "Nothing was sold.")
     else:
         _alert(f"IRA rebalance filled: {len(results)} order(s), regime {regime}.")
     return results, any(r["status"] == "submitted" for r in results)
@@ -503,7 +520,11 @@ def _market_open(client) -> bool:
 
 def run_rebalance(db: Session, user_id: int, execute: bool = False, force: bool = False,
                   refresh_target: bool = False) -> dict:
-    """Evaluate (and optionally execute) a rebalance. Always logs the proposal."""
+    """Evaluate (and optionally execute) a rebalance. Always logs the proposal.
+
+    execute=True is the scheduled, automatic path. Unless the user chose full auto ("true"), it is BUY-ONLY: it may
+    invest new settled cash, and any sells in the plan are held back and reported, never sent.
+    """
     if not has_credentials(db, user_id):
         raise ValueError("ira_credentials_missing")
     cfg  = get_config(db, user_id)
@@ -511,6 +532,9 @@ def run_rebalance(db: Session, user_id: int, execute: bool = False, force: bool 
     tgt  = build_target(db, user_id, snap["holdings"], refresh=refresh_target)
     threshold = 0.0 if force else cfg["threshold_pct"]
     plan = plan_rebalance(snap, tgt["target"], threshold, cfg["cash_buffer"])
+    buy_only = execute and not cfg["auto_sells"]
+    held_sells = [o for o in plan if o["side"] != "buy"] if buy_only else []
+    run_plan = [o for o in plan if o["side"] == "buy"] if buy_only else plan     # what may actually be executed
 
     from . import ira_data, ira_gate, ira_planner
     try:
@@ -521,8 +545,8 @@ def run_rebalance(db: Session, user_id: int, execute: bool = False, force: bool 
     except Exception as exc:
         logger.warning("ira planner failed: %s", exc)
         planner = None
-    gate = ira_gate.review(db, user_id, snap, tgt, plan, planner)
-    if plan:
+    gate = ira_gate.review(db, user_id, snap, tgt, run_plan, planner)         # the gate sees exactly what would run
+    if run_plan:
         try:
             from .claude_analyst import log_pre_trade
             log_pre_trade(db, "IRA", "IRA_REBALANCE", gate["verdict"], gate["reason"],
@@ -533,7 +557,7 @@ def run_rebalance(db: Session, user_id: int, execute: bool = False, force: bool 
     results: list[dict] = []
     executed = False
     note = ""
-    if plan and execute:
+    if run_plan and execute:
         if cfg["halted"]:
             note = "IRA trading is HALTED (kill switch) — plan saved, not executed."
         elif gate["verdict"] != "APPROVE":
@@ -541,22 +565,36 @@ def run_rebalance(db: Session, user_id: int, execute: bool = False, force: bool 
         elif not _market_open(alp.get_client(MODE)):
             note = "Market closed — plan saved, not executed."
         else:
-            results, executed = _execute_and_verify(db, user_id, plan, tgt["regime"])
+            results, executed = _execute_and_verify(db, user_id, run_plan, tgt["regime"], buy_only=buy_only)
         if not executed:
-            _alert(f"IRA scheduled rebalance NOT executed: {note}", "INFO")
+            _alert(f"IRA scheduled {'auto-buy' if buy_only else 'rebalance'} NOT executed: {note}", "INFO")
     elif snap["equity"] <= 0:
         note = "IRA account has no funds yet — nothing to allocate."
     elif not plan:
         note = "Portfolio within drift threshold — no trades needed."
+    if held_sells:
+        note = (note + " " if note else "") + (
+            f"{len(held_sells)} sell(s) held back: automatic mode never sells. Review them in the app.")
+        _alert("IRA: " + f"{len(held_sells)} sell(s) proposed but NOT executed (automatic mode only buys):\n" +
+               "\n".join(f"SELL {o['symbol']} about ${o['notional']:,.0f}" for o in held_sells[:8]) +
+               "\nOpen the IRA tab and press Preview to review them. Nothing was sold.", "INFO")
 
     payload = {
         "regime": tgt["regime"], "baseline": tgt["baseline"], "target": tgt["target"],
-        "plan": plan, "results": results, "equity": snap["equity"],
+        "plan": run_plan, "results": results, "equity": snap["equity"],
         "spendable": snap["spendable"], "note": note, "gate": gate,
         "ran_at": datetime.utcnow().isoformat(),
+        "buy_only": buy_only, "pending_sells": held_sells,
     }
-    approved = bool(plan) and gate["verdict"] == "APPROVE" and not cfg["halted"]
-    verdict = "EXECUTED" if executed else ("PROPOSED" if approved else (gate["verdict"] if plan else "HOLD"))
+    approved = bool(run_plan) and gate["verdict"] == "APPROVE" and not cfg["halted"]
+    if executed:
+        verdict = "EXECUTED"
+    elif approved:
+        verdict = "PROPOSED"
+    elif buy_only and held_sells and not run_plan:
+        verdict = "SELLS_PENDING"          # informational only: not confirmable, so a held-back sell can never run by accident
+    else:
+        verdict = gate["verdict"] if run_plan else "HOLD"
     proposal_id = db.execute(
         text("""
             INSERT INTO strategy_signals
@@ -567,7 +605,8 @@ def run_rebalance(db: Session, user_id: int, execute: bool = False, force: bool 
         {"uid": user_id, "name": STRATEGY,
          "action": "REBALANCE" if plan else "HOLD",
          "data": json.dumps(payload, default=str),
-         "reasoning": f"Regime: {tgt['regime']}. {len(plan)} trade(s) proposed.",
+         "reasoning": f"Regime: {tgt['regime']}. {len(run_plan)} trade(s) proposed."
+                      + (f" {len(held_sells)} sell(s) held back (buy-only automatic mode)." if held_sells else ""),
          "verdict": verdict, "ai": tgt["rationale"], "mode": MODE, "ex": executed},
     ).scalar()
     db.commit()

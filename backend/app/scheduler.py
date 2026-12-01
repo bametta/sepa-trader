@@ -898,8 +898,9 @@ async def _fills_sync_job():
 
 async def _ira_watchdog():
     """
-    Weekdays 10:30 AM ET. For each user with ira_enabled=true, runs the IRA
-    rebalance once on their configured weekday (default Friday), at most once per day.
+    Weekdays 10:30 AM ET. For each user with ira_enabled = "buy_only" or "true", runs the IRA
+    rebalance once on their configured weekday (default Friday), at most once per day. "buy_only" may only
+    invest new settled cash (sells are held back and reported); "true" is full auto (buys and sells).
     Blocking Alpaca/AI work is offloaded to the thread pool.
     """
     now_et = datetime.now(_ET)
@@ -908,7 +909,7 @@ async def _ira_watchdog():
     try:
         from .database import get_user_setting
         uids = [r[0] for r in db.execute(text(
-            "SELECT DISTINCT user_id FROM user_settings WHERE key = 'ira_enabled' AND value = 'true'"
+            "SELECT DISTINCT user_id FROM user_settings WHERE key = 'ira_enabled' AND value IN ('true', 'buy_only')"
         )).fetchall()]
         due = []
         for uid in uids:
