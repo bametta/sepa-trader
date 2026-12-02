@@ -296,11 +296,11 @@ class TrendOverlayTests(unittest.TestCase):
 
     def test_freed_weight_goes_to_sgov_and_still_to_bil_in_an_older_universe(self):
         old = ["VTI", "QQQM", "BIL"]
-        out, _ = m.apply_trend_overlay({"VTI": 0.5, "QQQM": 0.4, "BIL": 0.1}, {"QQQM": stat(False)}, old)
-        self.assertAlmostEqual(out["BIL"], 0.3, places=3)
+        out, _ = m.apply_trend_overlay({"VTI": 0.4, "QQQM": 0.4, "BIL": 0.2}, {"QQQM": stat(False)}, old)
+        self.assertAlmostEqual(out["BIL"], 0.4, places=3)          # half of QQQM moved into the cash sleeve
         new = ["VTI", "QQQM", "SGOV"]
-        out, _ = m.apply_trend_overlay({"VTI": 0.5, "QQQM": 0.4, "SGOV": 0.1}, {"QQQM": stat(False)}, new)
-        self.assertAlmostEqual(out["SGOV"], 0.3, places=3)
+        out, _ = m.apply_trend_overlay({"VTI": 0.4, "QQQM": 0.4, "SGOV": 0.2}, {"QQQM": stat(False)}, new)
+        self.assertAlmostEqual(out["SGOV"], 0.4, places=3)
 
     def test_default_universe_uses_the_cheap_twins_and_counts_sgov_as_defensive(self):
         self.assertIn("GLDM", m.DEFAULT_UNIVERSE)
