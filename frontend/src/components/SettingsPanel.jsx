@@ -537,6 +537,27 @@ const SECTIONS = [
     ],
   },
   {
+    title: 'Telegram Alerts',
+    description: 'System errors and live-account alerts always send. Changes take effect within a minute.',
+    fields: [
+      {
+        key: 'alerts_paper', label: 'Paper-trading alerts', type: 'select',
+        options: [
+          { value: 'false', label: 'Off — no paper trades, 30-minute summaries, breakouts or halts' },
+          { value: 'true',  label: 'On — send everything the paper account does' },
+        ],
+      },
+      {
+        key: 'retirement_digest', label: 'Retirement check-in', type: 'select',
+        options: [
+          { value: 'daily',  label: 'Daily (weekdays, 9:45 AM ET) — totals, each account, IRA cash ready to invest' },
+          { value: 'weekly', label: 'Weekly (Fridays, 9:45 AM ET)' },
+          { value: 'off',    label: 'Off' },
+        ],
+      },
+    ],
+  },
+  {
     title: 'IRA Portfolio',
     fields: [
       { key: 'alpaca_ira_key',    label: 'IRA API Key (separate IRA account)',    type: 'password', span: true },

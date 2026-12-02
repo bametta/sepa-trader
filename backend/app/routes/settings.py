@@ -58,6 +58,9 @@ EDITABLE_KEYS = {
     "rs_min_percentile", "rs_require_stage2",
     "rs_max_extension", "rs_top_n", "rs_max_slots",
     "rs_exchanges", "rs_excluded_sectors",
+    # Telegram alerts
+    "alerts_paper",             # "true" sends paper-trading alerts; default off (system errors always send)
+    "retirement_digest",        # "daily" (default) | "weekly" (Fridays) | "off": the retirement check-in message
     # IRA Portfolio Manager
     "alpaca_ira_key", "alpaca_ira_secret",
     "ira_enabled",
