@@ -30,9 +30,14 @@ from .ira_manager import BASELINES, DEFAULT_UNIVERSE, DEFENSIVE, normalize_weigh
 TRADING_DAYS = 252
 WARMUP = 260  # trading days: longest SMA in the sensitivity grid is 250
 
-PROXY = {"QQQM": "QQQ", "VTI": "VTSMX", "VXUS": "VGTSX", "SCHD": "VIVAX", "VNQ": "VGSIX",
+PROXY = {"QQQM": "QQQ", "GLDM": "GC=F", "SGOV": "^IRX", "VTI": "VTSMX", "VXUS": "VGTSX", "SCHD": "VIVAX", "VNQ": "VGSIX",
          "BND": "VBMFX", "TIP": "VIPSX", "GLD": "GC=F", "BIL": "^IRX"}
-SUBSTITUTE = {"TIP": "BND", "GLD": "BIL"}
+SUBSTITUTE = {"TIP": "BND", "GLD": "BIL", "GLDM": "SGOV"}
+CASH_SYMS = ("SGOV", "BIL")      # the cash sleeve; same order of preference as the live manager's CASH_PARK
+
+
+def cash_sym(universe) -> str:
+    return next((s for s in CASH_SYMS if s in universe), "BIL")
 
 STRESS = {
     "dotcom_2000_2002": ("2000-03-24", "2002-10-09"),
@@ -74,7 +79,7 @@ def load_market(universe: list[str], start: str, extended: bool):
     for s in cols:
         r = _returns_on(index, _series(s, start))
         if extended and s in PROXY:
-            r = r.combine_first(_returns_on(index, _series(PROXY[s], start), is_yield=(s == "BIL")))
+            r = r.combine_first(_returns_on(index, _series(PROXY[s], start), is_yield=(s in CASH_SYMS)))
         rets[s] = r
     df = pd.DataFrame(rets, index=index)
     if extended:
@@ -129,7 +134,8 @@ def build_regime_targets(px: pd.DataFrame, cols: list[str], universe: list[str],
                 freed += w[universe[i]] * 0.5
                 w[universe[i]] *= 0.5
             if freed:
-                w["BIL"] = w.get("BIL", 0.0) + freed
+                park = next((s for s in ("SGOV", "BIL", "BND", "TIP") if s in universe), "BIL")   # = live CASH_PARK
+                w[park] = w.get(park, 0.0) + freed
             n = normalize_weights(w, universe)
             cache[key] = _vec(n, cols)
         out[t] = cache[key]
@@ -287,7 +293,8 @@ def run_backtest(start: str | None = None, cadence: str = "weekly", threshold: f
     if T < WARMUP + 2 * TRADING_DAYS:
         raise ValueError("not enough overlapping history for the universe")
     start_pos = WARMUP
-    rf = rets_df["BIL"]
+    cash = cash_sym(universe)
+    rf = rets_df[cash]
     eq_vec = equity_vector(cols)
     masks = {c: decision_mask(dates, c) for c in ("weekly", "monthly")}
     target_cache: dict = {}
@@ -304,7 +311,7 @@ def run_backtest(start: str | None = None, cadence: str = "weekly", threshold: f
     idx = dates[start_pos:]
     benchmarks = {
         "benchmark_60_40": {"VTI": .6, "BND": .4},
-        "benchmark_glide_75": {"VTI": .50, "VXUS": .25, "BND": .20, "BIL": .05},
+        "benchmark_glide_75": {"VTI": .50, "VXUS": .25, "BND": .20, cash: .05},
         "benchmark_3fund": {"VTI": .45, "VXUS": .20, "BND": .35},
         "benchmark_spy": {"SPY": 1.0},
     }

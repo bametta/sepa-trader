@@ -20,7 +20,8 @@ def _load_backtest():
     data = types.ModuleType("app.ira_data")
     data.EQUITY_BUCKETS = {"us_large", "us_midsmall", "intl_dev", "intl_em", "reit"}
     data.REFERENCE = {"VTI": {"exposure": {"us_large": 1.0}}, "BND": {"exposure": {"bonds_agg": 1.0}},
-                      "BIL": {"exposure": {"cash": 1.0}}}
+                      "BIL": {"exposure": {"cash": 1.0}}, "SGOV": {"exposure": {"cash": 1.0}},
+                      "GLDM": {"exposure": {"gold": 1.0}}}
     return load("ira_backtest", {"app.strategies": strategies, "app.strategies.yf_client": strategies.yf_client,
                                  "app.ira_data": data})
 
@@ -100,7 +101,7 @@ class BacktestEngineTests(unittest.TestCase):
         cols = universe + ["SPY"]
         plain = self.b.build_regime_targets(px, cols, universe, 200, False, vix)[-1]
         trend = self.b.build_regime_targets(px, cols, universe, 200, True, vix)[-1]
-        q, bil = cols.index("QQQM"), cols.index("BIL")
+        q, bil = cols.index("QQQM"), cols.index("SGOV")
         self.assertLess(trend[q], plain[q])
         self.assertGreater(trend[bil], plain[bil])
         self.assertAlmostEqual(trend.sum(), 1.0, places=6)

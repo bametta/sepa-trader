@@ -42,7 +42,11 @@ REFERENCE: dict[str, dict] = {
              "exposure": {"gold": 1.0}, "alt": {"symbol": "GLDM", "expense_ratio": 0.10}},
     "IAU":  {"name": "iShares Gold Trust",          "category": "Gold",              "expense_ratio": 0.25,
              "exposure": {"gold": 1.0}},
-    "BIL":  {"name": "SPDR 1-3 Month T-Bill",       "category": "Cash / T-bills",    "expense_ratio": 0.14,
+    "GLDM": {"name": "SPDR Gold MiniShares",        "category": "Gold",              "expense_ratio": 0.10,
+             "exposure": {"gold": 1.0}},
+    "SGOV": {"name": "iShares 0-3 Month Treasury",  "category": "Cash / T-bills",    "expense_ratio": 0.09,
+             "exposure": {"cash": 1.0}},
+    "BIL":  {"name": "SPDR 1-3 Month T-Bill",      "category": "Cash / T-bills",    "expense_ratio": 0.14,
              "exposure": {"cash": 1.0}, "alt": {"symbol": "SGOV", "expense_ratio": 0.09}},
     # Common ETFs held elsewhere. Used by the Savings tab to classify holdings; approximate figures.
     "QQQM": {"name": "Invesco Nasdaq 100",          "category": "US large growth",   "expense_ratio": 0.15,
