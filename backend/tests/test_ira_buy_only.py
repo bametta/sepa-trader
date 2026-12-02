@@ -274,5 +274,31 @@ class SellGuardTests(unittest.TestCase):
         self.assertEqual(out, ([], False))
 
 
+class StagedSellsRunTests(BaseCase):
+    """snapshot(): 10,000 account, VTI is 6,000 against a 30% target, so the unstaged plan sells about 3,000."""
+
+    @staticmethod
+    def sold(plan):
+        return sum(o["notional"] for o in plan if o["side"] == "sell")
+
+    def test_preview_is_staged_and_explains_itself(self):
+        out = im.run_rebalance(FakeDB(), 1, execute=False)
+        self.assertTrue(out["staging"]["staged"])
+        self.assertLessEqual(self.sold(out["plan"]), 10000 * 0.30 * 0.95 + 0.01)
+        self.assertIn("Staged", out["note"])
+        self.assertLessEqual(self.sold(STATE["gate_saw"]), 3000.0)       # what the gate reviews is under its 30% cap
+
+    def test_the_cap_setting_is_respected(self):
+        SETTINGS["ira_max_turnover_pct"] = "50"
+        out = im.run_rebalance(FakeDB(), 1, execute=False)
+        self.assertIsNone(out["staging"])                                 # fits under a 50% cap: not staged
+        self.assertGreater(self.sold(out["plan"]), 2850)
+
+    def test_full_auto_sends_only_the_staged_amount(self):
+        out, _ = self.run_auto("true")
+        self.assertTrue(out["executed"])
+        self.assertLessEqual(self.sold(self.executed[0][0]), 3000.0)
+
+
 if __name__ == "__main__":
     unittest.main()
