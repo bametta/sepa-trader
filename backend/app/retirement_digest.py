@@ -37,7 +37,7 @@ def digest_text(summary: dict, prev: dict | None, ira: dict | None, today: date)
     head = f"Tracked total: *{usd(total)}*"
     if prev and prev.get("total"):
         diff = total - float(prev["total"])
-        head += f" ({'+' if diff >= 0 else '-'}{usd(abs(diff))} since {prev['as_of'].strftime('%b %d')})"
+        head += f" ({'+' if diff >= 0 else '-'}{usd(abs(diff))} since {prev['as_of'].strftime('%b %d')}, includes deposits and transfers)"
     lines.append(head)
 
     owners = summary.get("by_owner") or {}
