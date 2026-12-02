@@ -95,12 +95,12 @@ class BacktestEngineTests(unittest.TestCase):
         universe = list(self.b.DEFAULT_UNIVERSE)
         idx = pd.bdate_range("2020-01-01", periods=260)
         px = pd.DataFrame({s: np.linspace(100, 200, 260) for s in universe + ["SPY"]}, index=idx)
-        px["QQQ"] = np.linspace(200, 100, 260)  # downtrend: below its own SMA
+        px["QQQM"] = np.linspace(200, 100, 260)  # downtrend: below its own SMA
         vix = pd.Series(15.0, index=idx)
         cols = universe + ["SPY"]
         plain = self.b.build_regime_targets(px, cols, universe, 200, False, vix)[-1]
         trend = self.b.build_regime_targets(px, cols, universe, 200, True, vix)[-1]
-        q, bil = cols.index("QQQ"), cols.index("BIL")
+        q, bil = cols.index("QQQM"), cols.index("BIL")
         self.assertLess(trend[q], plain[q])
         self.assertGreater(trend[bil], plain[bil])
         self.assertAlmostEqual(trend.sum(), 1.0, places=6)
