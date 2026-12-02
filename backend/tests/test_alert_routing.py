@@ -139,7 +139,7 @@ class DigestTextTests(unittest.TestCase):
 
     def test_change_since_last_snapshot(self):
         msg = digest.digest_text(SUMMARY, {"as_of": date(2026, 12, 2), "total": 29000.0}, None, TODAY)
-        self.assertIn("+$1,000 since Dec 02", msg)
+        self.assertIn("+$1,000 since Dec 02, includes deposits and transfers", msg)
         msg = digest.digest_text(SUMMARY, {"as_of": date(2026, 12, 2), "total": 31000.0}, None, TODAY)
         self.assertIn("-$1,000 since Dec 02", msg)
 
