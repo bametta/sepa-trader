@@ -25,22 +25,23 @@ logger = logging.getLogger(__name__)
 STRATEGY = "ira_manager"
 MODE     = "ira"
 
-DEFAULT_UNIVERSE = ["VTI", "VXUS", "QQQM", "SCHD", "VNQ", "BND", "TIP", "GLD", "BIL"]
+DEFAULT_UNIVERSE = ["VTI", "VXUS", "QQQM", "SCHD", "VNQ", "BND", "TIP", "GLDM", "SGOV"]
+CASH_PARK = ("SGOV", "BIL", "BND", "TIP")   # where weight freed by the trend overlay / AI cap is parked, first one present
 
 MAX_WEIGHT       = 0.40   # no single ETF above 40%
 MIN_DEFENSIVE    = 0.05   # always keep >=5% in BND/TIP/BIL
 MIN_TRADE_USD    = 5.0
 MIN_DEPLOY_USD   = 25.0   # idle settled cash below this isn't worth deploying
-DEFENSIVE        = {"BND", "TIP", "BIL"}
+DEFENSIVE        = {"BND", "TIP", "BIL", "SGOV"}
 
 # Rules-based baselines by regime (weights sum to 1.0)
 BASELINES = {
     "risk_on": {"VTI": 0.35, "VXUS": 0.15, "QQQM": 0.15, "SCHD": 0.10,
-                "VNQ": 0.05, "BND": 0.10, "TIP": 0.00, "GLD": 0.05, "BIL": 0.05},
+                "VNQ": 0.05, "BND": 0.10, "TIP": 0.00, "GLDM": 0.05, "SGOV": 0.05},
     "neutral": {"VTI": 0.30, "VXUS": 0.15, "QQQM": 0.05, "SCHD": 0.10,
-                "VNQ": 0.05, "BND": 0.20, "TIP": 0.05, "GLD": 0.05, "BIL": 0.05},
+                "VNQ": 0.05, "BND": 0.20, "TIP": 0.05, "GLDM": 0.05, "SGOV": 0.05},
     "risk_off": {"VTI": 0.15, "VXUS": 0.05, "QQQM": 0.00, "SCHD": 0.10,
-                 "VNQ": 0.00, "BND": 0.30, "TIP": 0.10, "GLD": 0.10, "BIL": 0.20},
+                 "VNQ": 0.00, "BND": 0.30, "TIP": 0.10, "GLDM": 0.10, "SGOV": 0.20},
 }
 
 
@@ -159,7 +160,7 @@ def _detect_regime() -> tuple[str, dict]:
 def cap_flagged(tilted: dict, core: dict, flagged: list[str], universe: list[str]) -> dict:
     """The AI may not undo the trend overlay: flagged ETFs never exceed their core weight.
     Any weight removed is parked in cash so the total is unchanged."""
-    park = next((s for s in ("BIL", "BND", "TIP") if s in universe), None)
+    park = next((s for s in CASH_PARK if s in universe), None)
     out = dict(tilted)
     for sym in flagged:
         excess = out.get(sym, 0.0) - core.get(sym, 0.0)
@@ -176,7 +177,7 @@ def apply_trend_overlay(weights: dict, stats: dict, universe: list[str]) -> tupl
     ETFs with no live data are left alone (the AI gate blocks stale data separately).
     Returns (normalized weights, list of flagged symbols).
     """
-    park = next((s for s in ("BIL", "BND", "TIP") if s in universe), None)
+    park = next((s for s in CASH_PARK if s in universe), None)
     if park is None:
         return dict(weights), []
     out, flagged, freed = dict(weights), [], 0.0

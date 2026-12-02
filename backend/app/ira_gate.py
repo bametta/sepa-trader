@@ -89,7 +89,7 @@ def review(db, user_id: int, snapshot: dict, tgt: dict, plan: list[dict],
     for alt in metrics["cheaper_alternatives"]:
         add("CHEAPER_ALTERNATIVE", "info",
             f"{alt['symbol']} ({alt['expense_ratio']}%) -> {alt['alt']} ({alt['alt_expense_ratio']}%)")
-    risk = [s for s in target if target[s] > 0 and s not in ("BND", "AGG", "TIP", "BIL") and stats.get(s)]
+    risk = [s for s in target if target[s] > 0 and s not in ("BND", "AGG", "TIP", "BIL", "SGOV") and stats.get(s)]
     below = [s for s in risk if stats[s]["above_200sma"] is False]
     if risk and len(below) / len(risk) >= 0.7:
         add("MARKET_STRESS", "warn", f"{len(below)}/{len(risk)} risk ETFs are below their 200-day average")
