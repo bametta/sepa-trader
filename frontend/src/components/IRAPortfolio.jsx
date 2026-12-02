@@ -33,6 +33,59 @@ function Stat({ label, value, sub }) {
   )
 }
 
+function HoldingsCard({ snap }) {
+  const holdings = snap.holdings || []
+  const unsettled = Math.max(0, (snap.cash || 0) - (snap.spendable || 0))
+  const plTotal = holdings.reduce((a, h) => a + (h.unrealized_pl || 0), 0)
+  return (
+    <div className="card space-y-3">
+      <div className="flex items-center justify-between">
+        <div className="text-slate-100 font-semibold">Holdings <span className="text-[11px] text-slate-500 font-normal">live from Alpaca</span></div>
+        <div className="text-sm num text-slate-300">{usd(snap.equity)}</div>
+      </div>
+      {holdings.length === 0 ? (
+        <div className="text-sm text-slate-500">No positions yet. Cash only: {usd(snap.cash)}.</div>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="text-[10px] uppercase tracking-wider text-slate-500 text-left">
+                <th className="py-1">ETF</th><th className="text-right">Shares</th><th className="text-right">Price</th>
+                <th className="text-right">Value</th><th className="text-right">Weight</th><th className="text-right">Gain/loss</th>
+              </tr>
+            </thead>
+            <tbody>
+              {holdings.map(h => (
+                <tr key={h.symbol} className="border-t border-white/[0.05]">
+                  <td className="py-1.5 text-slate-200 font-medium">{h.symbol}</td>
+                  <td className="text-right num text-slate-400">{h.qty != null ? Number(h.qty).toFixed(h.qty % 1 ? 3 : 0) : '—'}</td>
+                  <td className="text-right num text-slate-400">{usd(h.current_price)}</td>
+                  <td className="text-right num text-slate-200">{usd(h.market_value)}</td>
+                  <td className="text-right num text-slate-300">{pct(h.weight)}</td>
+                  <td className={`text-right num ${(h.unrealized_pl || 0) >= 0 ? 'text-emerald-400' : 'text-red-400'}`}>
+                    {usd(h.unrealized_pl)} <span className="text-[10px] text-slate-500">{signed(h.unrealized_plpc)}</span>
+                  </td>
+                </tr>
+              ))}
+              <tr className="border-t border-white/[0.05]">
+                <td className="py-1.5 text-slate-400">Cash</td><td /><td />
+                <td className="text-right num text-slate-200">{usd(snap.cash)}</td>
+                <td className="text-right num text-slate-300">{snap.equity > 0 ? pct(snap.cash / snap.equity) : '—'}</td>
+                <td />
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+      <div className="text-[11px] text-slate-600">
+        {unsettled > 0.5 ? `${usd(unsettled)} of the cash is still settling and can't be spent yet (${usd(snap.spendable)} is spendable). ` : ''}
+        Gain/loss is measured from the cost basis Alpaca holds, which for a transfer-in may be the transfer-date value.
+        {holdings.length > 0 ? ` Total ${usd(plTotal)}.` : ''}
+      </div>
+    </div>
+  )
+}
+
 function PlanTable({ plan }) {
   if (!plan?.length) return <div className="text-sm text-slate-500">No trades needed.</div>
   return (
@@ -509,6 +562,8 @@ export default function IRAPortfolio() {
                 : 'weekly · never sells, you confirm sells'} />
         <Stat label="Regime" value={regime ? regime.label : '…'} />
       </div>
+
+      <HoldingsCard snap={snap} />
 
       <div className="card space-y-3">
         <div className="flex items-center justify-between">
