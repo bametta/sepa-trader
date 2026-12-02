@@ -267,10 +267,10 @@ class TrendOverlayTests(unittest.TestCase):
     BASE = m.normalize_weights(m.BASELINES["risk_on"], U)
 
     def test_below_average_etfs_are_halved_and_moved_to_cash(self):
-        out, flagged = m.apply_trend_overlay(self.BASE, {"QQQ": stat(False), "VTI": stat(True)}, U)
-        self.assertEqual(flagged, ["QQQ"])
-        self.assertAlmostEqual(out["QQQ"], self.BASE["QQQ"] * 0.5, places=3)
-        self.assertAlmostEqual(out["BIL"], self.BASE["BIL"] + self.BASE["QQQ"] * 0.5, places=3)
+        out, flagged = m.apply_trend_overlay(self.BASE, {"QQQM": stat(False), "VTI": stat(True)}, U)
+        self.assertEqual(flagged, ["QQQM"])
+        self.assertAlmostEqual(out["QQQM"], self.BASE["QQQM"] * 0.5, places=3)
+        self.assertAlmostEqual(out["BIL"], self.BASE["BIL"] + self.BASE["QQQM"] * 0.5, places=3)
         self.assertAlmostEqual(out["VTI"], self.BASE["VTI"], places=3)
         self.assertAlmostEqual(sum(out.values()), 1.0, places=3)
 
@@ -281,7 +281,7 @@ class TrendOverlayTests(unittest.TestCase):
         self.assertGreaterEqual(out["BND"], self.BASE["BND"] - 1e-3)
 
     def test_missing_or_unknown_data_leaves_weights_alone(self):
-        out, flagged = m.apply_trend_overlay(self.BASE, {"QQQ": None, "VTI": {"above_200sma": None}}, U)
+        out, flagged = m.apply_trend_overlay(self.BASE, {"QQQM": None, "VTI": {"above_200sma": None}}, U)
         self.assertEqual(flagged, [])
         self.assertEqual(out, m.normalize_weights(self.BASE, U))
 

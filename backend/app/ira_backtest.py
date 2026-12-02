@@ -9,7 +9,7 @@ Data (extended mode, default): each ETF's returns are spliced to a long-history 
 the ETF existed, giving ~1999 onward (dot-com, GFC, COVID, 2022). Prices are total-return.
   VTI<-VTSMX  VXUS<-VGTSX  SCHD<-VIVAX  VNQ<-VGSIX  BND<-VBMFX  TIP<-VIPSX (from 2000-06)
   GLD<-GC=F gold futures (from 2000-08)  BIL<-^IRX T-bill yield. Before TIPS/gold data exist,
-  TIP is replaced by BND and GLD by cash. QQQ and SPY have real history from 1999/1993.
+  TIP is replaced by BND and GLD by cash. QQQM<-QQQ (same index, from 1999); SPY has real history from 1993.
 
 Honest limits: the AI tilt and Dual Momentum are NOT backtested. The rules have no fitted
 parameters, so rather than walk-forward optimisation this runs rolling-window win rates and a
@@ -30,7 +30,7 @@ from .ira_manager import BASELINES, DEFAULT_UNIVERSE, DEFENSIVE, normalize_weigh
 TRADING_DAYS = 252
 WARMUP = 260  # trading days: longest SMA in the sensitivity grid is 250
 
-PROXY = {"VTI": "VTSMX", "VXUS": "VGTSX", "SCHD": "VIVAX", "VNQ": "VGSIX",
+PROXY = {"QQQM": "QQQ", "VTI": "VTSMX", "VXUS": "VGTSX", "SCHD": "VIVAX", "VNQ": "VGSIX",
          "BND": "VBMFX", "TIP": "VIPSX", "GLD": "GC=F", "BIL": "^IRX"}
 SUBSTITUTE = {"TIP": "BND", "GLD": "BIL"}
 

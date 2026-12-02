@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 STRATEGY = "ira_manager"
 MODE     = "ira"
 
-DEFAULT_UNIVERSE = ["VTI", "VXUS", "QQQ", "SCHD", "VNQ", "BND", "TIP", "GLD", "BIL"]
+DEFAULT_UNIVERSE = ["VTI", "VXUS", "QQQM", "SCHD", "VNQ", "BND", "TIP", "GLD", "BIL"]
 
 MAX_WEIGHT       = 0.40   # no single ETF above 40%
 MIN_DEFENSIVE    = 0.05   # always keep >=5% in BND/TIP/BIL
@@ -35,11 +35,11 @@ DEFENSIVE        = {"BND", "TIP", "BIL"}
 
 # Rules-based baselines by regime (weights sum to 1.0)
 BASELINES = {
-    "risk_on": {"VTI": 0.35, "VXUS": 0.15, "QQQ": 0.15, "SCHD": 0.10,
+    "risk_on": {"VTI": 0.35, "VXUS": 0.15, "QQQM": 0.15, "SCHD": 0.10,
                 "VNQ": 0.05, "BND": 0.10, "TIP": 0.00, "GLD": 0.05, "BIL": 0.05},
-    "neutral": {"VTI": 0.30, "VXUS": 0.15, "QQQ": 0.05, "SCHD": 0.10,
+    "neutral": {"VTI": 0.30, "VXUS": 0.15, "QQQM": 0.05, "SCHD": 0.10,
                 "VNQ": 0.05, "BND": 0.20, "TIP": 0.05, "GLD": 0.05, "BIL": 0.05},
-    "risk_off": {"VTI": 0.15, "VXUS": 0.05, "QQQ": 0.00, "SCHD": 0.10,
+    "risk_off": {"VTI": 0.15, "VXUS": 0.05, "QQQM": 0.00, "SCHD": 0.10,
                  "VNQ": 0.00, "BND": 0.30, "TIP": 0.10, "GLD": 0.10, "BIL": 0.20},
 }
 
