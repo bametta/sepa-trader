@@ -65,6 +65,10 @@ def get_config(db: Session, user_id: int) -> dict:
         tilt = float(g("ira_tilt_max_pp", "5"))
     except ValueError:
         tilt = 5.0
+    try:
+        turnover_cap = float(g("ira_max_turnover_pct", "30"))     # same setting the gate enforces
+    except ValueError:
+        turnover_cap = 30.0
     # ira_enabled: "false" = manual only; "buy_only" = the weekly job may BUY with new settled cash but never sells
     # (sells always wait for you); "true" = full auto, buys and sells. Anything unrecognised means off.
     auto = (g("ira_enabled", "false") or "false").strip().lower()
@@ -78,6 +82,7 @@ def get_config(db: Session, user_id: int) -> dict:
         "threshold_pct": max(1.0, min(25.0, threshold)),
         "cash_buffer":   max(0.0, min(20.0, cash_buf)) / 100.0,
         "rebalance_day": day if 0 <= day <= 6 else 4,
+        "max_turnover_pct": turnover_cap,
     }
 
 
@@ -518,6 +523,38 @@ def _market_open(client) -> bool:
         return False
 
 
+STAGE_MARGIN = 0.95   # stage to 95% of the gate's turnover cap so price moves can't push a stage over it
+
+
+def stage_sells(plan: list[dict], equity: float, invested: float, cap_pct: float) -> tuple[list[dict], dict | None]:
+    """Spread a large reshaping over several runs instead of one oversized sell.
+
+    When the plan's sells would exceed the gate's turnover cap, keep only as much selling as fits under the cap
+    (funds outside the target first, then the biggest overweights) and leave the rest for later runs. The gate's cap
+    itself is never loosened. Buys are untouched (already limited to settled cash). A first-time deployment
+    (almost nothing invested) is exempt, as it is in the gate. Returns (plan, staging-info-or-None).
+    """
+    sells = [o for o in plan if o["side"] == "sell"]
+    total = sum(o["notional"] for o in sells)
+    limit = equity * cap_pct / 100.0 * STAGE_MARGIN
+    if equity <= 0 or invested < 0.05 * equity or total <= limit:
+        return plan, None
+    ordered = sorted(sells, key=lambda o: (not o.get("full"), -o["notional"]))
+    kept, room = [], limit
+    for o in ordered:
+        amt = min(o["notional"], room)
+        if amt < MIN_TRADE_USD:
+            continue
+        if amt < o["notional"] - 0.005:
+            o = {**o, "notional": round(amt, 2), "full": False, "staged": True}
+        kept.append(o)
+        room -= amt
+    done = sum(o["notional"] for o in kept)
+    info = {"staged": True, "planned_sell": round(total, 2), "this_stage_sell": round(done, 2),
+            "remaining_sell": round(total - done, 2), "cap_pct": cap_pct}
+    return kept + [o for o in plan if o["side"] != "sell"], info
+
+
 def run_rebalance(db: Session, user_id: int, execute: bool = False, force: bool = False,
                   refresh_target: bool = False) -> dict:
     """Evaluate (and optionally execute) a rebalance. Always logs the proposal.
@@ -532,6 +569,8 @@ def run_rebalance(db: Session, user_id: int, execute: bool = False, force: bool 
     tgt  = build_target(db, user_id, snap["holdings"], refresh=refresh_target)
     threshold = 0.0 if force else cfg["threshold_pct"]
     plan = plan_rebalance(snap, tgt["target"], threshold, cfg["cash_buffer"])
+    plan, staging = stage_sells(
+        plan, snap["equity"], sum(h["market_value"] for h in snap["holdings"]), cfg["max_turnover_pct"])
     buy_only = execute and not cfg["auto_sells"]
     held_sells = [o for o in plan if o["side"] != "buy"] if buy_only else []
     run_plan = [o for o in plan if o["side"] == "buy"] if buy_only else plan     # what may actually be executed
@@ -572,6 +611,11 @@ def run_rebalance(db: Session, user_id: int, execute: bool = False, force: bool 
         note = "IRA account has no funds yet — nothing to allocate."
     elif not plan:
         note = "Portfolio within drift threshold — no trades needed."
+    if staging:
+        note = (note + " " if note else "") + (
+            f"Staged: this run sells ${staging['this_stage_sell']:,.0f} of ${staging['planned_sell']:,.0f} planned "
+            f"(turnover limit {staging['cap_pct']:.0f}% of the account). Run Preview again after the sale settles "
+            f"for the next stage; ${staging['remaining_sell']:,.0f} is still to move.")
     if held_sells:
         note = (note + " " if note else "") + (
             f"{len(held_sells)} sell(s) held back: automatic mode never sells. Review them in the app.")
@@ -584,7 +628,7 @@ def run_rebalance(db: Session, user_id: int, execute: bool = False, force: bool 
         "plan": run_plan, "results": results, "equity": snap["equity"],
         "spendable": snap["spendable"], "note": note, "gate": gate,
         "ran_at": datetime.utcnow().isoformat(),
-        "buy_only": buy_only, "pending_sells": held_sells,
+        "buy_only": buy_only, "pending_sells": held_sells, "staging": staging,
     }
     approved = bool(run_plan) and gate["verdict"] == "APPROVE" and not cfg["halted"]
     if executed:
