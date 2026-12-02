@@ -876,6 +876,23 @@ def _coverage_watch() -> None:
         db.close()
 
 
+def _retirement_digest() -> None:
+    """Morning check-in covering every retirement account (see retirement_digest.py). Message only."""
+    from . import retirement_digest
+    from . import telegram_alerts as tg
+    db = SessionLocal()
+    try:
+        retirement_digest.run_digest(db, tg.send_sync, datetime.now(_ET).date())
+    except Exception as exc:
+        logger.error("retirement digest failed: %s", exc)
+    finally:
+        db.close()
+
+
+async def _retirement_digest_job():
+    await asyncio.get_running_loop().run_in_executor(None, _retirement_digest)
+
+
 async def _coverage_watch_job():
     await asyncio.get_running_loop().run_in_executor(None, _coverage_watch)
 
@@ -1385,6 +1402,15 @@ def start_scheduler():
         _savings_month_end_job,
         CronTrigger(day_of_week="mon-fri", hour=9, minute=20, timezone="America/New_York"),
         id="savings_month_end_reminder",
+        replace_existing=True,
+    )
+
+    # Retirement check-in: weekdays 9:45 AM ET (after the open, so a Preview is possible the same minute). The user's
+    # setting 'retirement_digest' (off / daily / weekly) decides whether it actually sends. Message only.
+    scheduler.add_job(
+        _retirement_digest_job,
+        CronTrigger(day_of_week="mon-fri", hour=9, minute=45, timezone="America/New_York"),
+        id="retirement_digest",
         replace_existing=True,
     )
 

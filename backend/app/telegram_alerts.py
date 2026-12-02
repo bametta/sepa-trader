@@ -1,4 +1,6 @@
 import logging
+import time
+
 import httpx
 from .config import settings
 
@@ -6,9 +8,45 @@ logger = logging.getLogger(__name__)
 
 _warned_unconfigured = False
 
+_PAPER_TAG = "[PAPER]"
+_PAPER_TTL_S = 60
+_paper_cache: dict = {"t": 0.0, "v": True}
+
+
+def _paper_alerts_enabled() -> bool:
+    """The 'Send paper-trading alerts' setting (default off). Cached for a minute. If the setting can't be read,
+    alerts are SENT: a settings glitch must never silence the bot."""
+    now = time.time()
+    if now - _paper_cache["t"] < _PAPER_TTL_S:
+        return _paper_cache["v"]
+    value = True
+    try:
+        from sqlalchemy import text
+        from .database import SessionLocal, get_user_setting
+        db = SessionLocal()
+        try:
+            uid = db.execute(text("SELECT id FROM users ORDER BY id LIMIT 1")).scalar()
+            value = str(get_user_setting(db, "alerts_paper", "false", uid) or "false").strip().lower() == "true"
+        finally:
+            db.close()
+    except Exception as exc:
+        logger.warning("alerts_paper setting unreadable, sending paper alerts: %s", exc)
+    _paper_cache.update(t=now, v=value)
+    return value
+
+
+def is_muted_paper_alert(message: str) -> bool:
+    """Paper-account chatter (trades, 30-minute summaries, breakouts, halts, log-gap notes) is dropped when the
+    setting is off. SYSTEM ERROR alerts always go through: they say the software itself is broken."""
+    return (_PAPER_TAG in message and not message.lstrip().startswith("*SYSTEM ERROR*")
+            and not _paper_alerts_enabled())
+
 
 def _build_request(message: str, level: str) -> tuple[str, dict] | None:
     global _warned_unconfigured
+    if is_muted_paper_alert(message):
+        logger.debug("paper alert muted: %.60s", message.replace("\n", " "))
+        return None
     if not settings.telegram_bot_token or not settings.telegram_chat_id:
         if not _warned_unconfigured:
             logger.warning(
