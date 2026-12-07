@@ -37,6 +37,7 @@ function Tile({ item }) {
       <div className="text-[10px] uppercase tracking-wider text-slate-500 truncate">{item.name}</div>
       <div className="num text-base font-semibold text-slate-100">{level(item)}</div>
       <div className={`num text-[11px] ${TONE[tone(d)]}`}>{arrow(d)} {move(item, d)}</div>
+      {item.stale && <div className="text-[10px] text-amber-400">previous session</div>}
       {item.price != null && (
         <div className="num text-[10px] text-slate-500 flex flex-wrap gap-x-2">
           <span>1M {move(item, item.month)}</span><span>YTD {move(item, item.ytd)}</span>

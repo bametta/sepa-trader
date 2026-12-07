@@ -120,12 +120,15 @@ def build_overview(now: datetime, history_fn, live_fn) -> dict:
         except Exception as exc:                       # the preferred source never breaks the page
             logger.warning("market overview live prices failed, using Yahoo: %s", str(exc)[:120])
     groups, missing = [], []
+    today = now.astimezone(price_feed.ET).date().isoformat()
     for key, title, symbols in GROUPS:
         items = []
         for symbol, name, kind, wants_live in symbols:
             res = summarize(history.get(symbol) or [], now, kind, live.get(symbol) if wants_live else None)
             if res is None:
                 missing.append(symbol)
+            if res and is_open and res["source"] != "alpaca" and res["as_of_day"] < today:
+                res["stale"] = True      # Yahoo has no bar for today yet: the move shown is the previous session's
             items.append({"symbol": symbol, "name": name, "kind": kind, **(res or {"price": None})})
         groups.append({"key": key, "title": title, "items": items})
     sectors = next(g["items"] for g in groups if g["key"] == "sectors")
