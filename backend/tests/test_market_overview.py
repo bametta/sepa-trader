@@ -137,6 +137,24 @@ class BuildOverviewTests(unittest.TestCase):
         xlk = next(i for i in data["groups"][2]["items"] if i["symbol"] == "XLK")
         self.assertEqual(xlk["source"], "yahoo")
 
+    def test_a_tile_without_todays_bar_is_flagged_while_the_market_is_open(self):
+        def hist(symbol):
+            return bars([100.0, 101.0], end=date(2026, 12, 4)) if symbol == "^RUT" else bars([100.0, 101.0])
+        data = mo.build_overview(OPEN, hist, lambda s: {})
+        items = {i["symbol"]: i for g in data["groups"] for i in g["items"]}
+        self.assertTrue(items["^RUT"]["stale"])
+        self.assertNotIn("stale", items["^GSPC"])
+
+    def test_nothing_is_flagged_when_the_market_is_closed(self):
+        data = mo.build_overview(CLOSED, lambda s: bars([100.0, 101.0], end=date(2026, 12, 4)), lambda s: {})
+        self.assertFalse(any(i.get("stale") for g in data["groups"] for i in g["items"]))
+
+    def test_a_live_alpaca_price_is_never_flagged(self):
+        live = lambda syms: {"XLK": (110.0, 100.0, OPEN - timedelta(minutes=1))}
+        data = mo.build_overview(OPEN, lambda s: bars([100.0, 101.0], end=date(2026, 12, 4)), live)
+        xlk = next(i for i in data["groups"][2]["items"] if i["symbol"] == "XLK")
+        self.assertNotIn("stale", xlk)
+
     def test_the_yield_item_carries_basis_points(self):
         data = mo.build_overview(CLOSED, history_for(), lambda s: {})
         tnx = next(i for i in data["groups"][1]["items"] if i["symbol"] == "^TNX")
