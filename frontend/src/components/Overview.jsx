@@ -4,6 +4,7 @@
  */
 import { useQuery } from 'react-query'
 import useMarketRefresh from '../hooks/useMarketRefresh'
+import MarketOverview from './MarketOverview'
 import {
   fetchSavingsSummary, fetchSavingsPlan, fetchSavingsHistory, fetchAccountsOverview, fetchPositions,
   fetchIRAStatus, fetchDMPosition, fetchDMSignal, fetchMarketEnvironment, fetchSettings,
@@ -161,6 +162,8 @@ export default function Overview({ onNavigate }) {
         </Panel>
       </div>
 
+      <MarketOverview regime={market.data} />
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Panel title="Retirement plan" to="Savings" onNavigate={onNavigate} loading={plan.isLoading} error={plan.isError}>
           {!p?.ready ? <div className="text-xs text-slate-500">{p?.note || 'Set your age and retirement age in Settings.'}</div> : (
@@ -195,7 +198,7 @@ export default function Overview({ onNavigate }) {
         </Panel>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <Panel title={mode === 'live' ? 'Trading · LIVE (real money)' : 'Trading · PAPER (simulated)'} to="Positions" onNavigate={onNavigate} loading={accts.isLoading} error={accts.isError}>
           {modeAccts.length === 0 ? <div className="text-xs text-slate-500">No Alpaca account connected for {mode}.</div> : (
             <div className="space-y-3">
@@ -234,16 +237,6 @@ export default function Overview({ onNavigate }) {
             {dmSig.data?.recommended_symbol
               ? <div className="text-slate-400">Latest signal: {dmSig.data.action} {dmSig.data.recommended_symbol}</div>
               : null}
-          </div>
-        </Panel>
-
-        <Panel title="Market" loading={market.isLoading} error={market.isError}>
-          <div className="space-y-2">
-            <Stat label="Regime" value={market.data?.environment || '—'}
-                  tone={market.data?.environment === 'BULL' ? 'good' : market.data?.environment === 'BEAR' ? 'bad' : undefined} />
-            <div className="text-[11px] text-slate-500">
-              SPY {market.data?.spy_above_200 ? 'above' : 'below'} 200-day · VIX {market.data?.vix ?? '—'}
-            </div>
           </div>
         </Panel>
       </div>
