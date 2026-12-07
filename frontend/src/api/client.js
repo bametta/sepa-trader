@@ -120,6 +120,7 @@ export const runAnalysis        = () => api.post('/screener/analysis/run').then(
 
 // ── Strategies ────────────────────────────────────────────────────────────────
 export const fetchMarketEnvironment = () => api.get('/strategies/market-environment').then(r => r.data)
+export const fetchMarketOverview    = () => api.get('/market/overview').then(r => r.data)
 export const fetchDMSignal          = () => api.get('/strategies/dual-momentum/signal').then(r => r.data)
 export const evaluateDualMomentum   = () => api.post('/strategies/dual-momentum/evaluate').then(r => r.data)
 export const executeDualMomentum    = () => api.post('/strategies/dual-momentum/execute').then(r => r.data)

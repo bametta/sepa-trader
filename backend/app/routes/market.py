@@ -1,6 +1,7 @@
 """
 Market tape check endpoints.
 
+GET  /api/market/overview             — indexes, macro and sector moves for the Overview tab
 GET  /api/market/tape-check           — return today's cached verdict (compute if missing)
 DELETE /api/market/tape-check         — clear today's cache and recompute
 """
@@ -20,6 +21,13 @@ def tape_check(
 ):
     """Return today's market tape verdict (cached per user per day)."""
     return get_tape_check(db, user_id=current_user["id"])
+
+
+@router.get("/overview")
+def overview(_: dict = Depends(get_current_user)):
+    """Indexes, rates/commodities/crypto and sector ETFs with day, one-month and year-to-date moves. Public data."""
+    from ..market_overview import get_overview
+    return get_overview()
 
 
 @router.delete("/tape-check")
