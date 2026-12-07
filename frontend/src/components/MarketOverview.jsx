@@ -38,7 +38,9 @@ function Tile({ item }) {
       <div className="num text-base font-semibold text-slate-100">{level(item)}</div>
       <div className={`num text-[11px] ${TONE[tone(d)]}`}>{arrow(d)} {move(item, d)}</div>
       {item.price != null && (
-        <div className="num text-[10px] text-slate-500">1M {move(item, item.month)} · YTD {move(item, item.ytd)}</div>
+        <div className="num text-[10px] text-slate-500 flex flex-wrap gap-x-2">
+          <span>1M {move(item, item.month)}</span><span>YTD {move(item, item.ytd)}</span>
+        </div>
       )}
     </div>
   )
@@ -111,7 +113,7 @@ export default function MarketOverview({ regime }) {
             {['indexes', 'macro'].map(k => group(k) && (
               <div key={k} className="space-y-2">
                 <div className="text-[10px] uppercase tracking-wider text-slate-500">{group(k).title}</div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                <div className={`grid grid-cols-2 sm:grid-cols-3 ${k === 'indexes' ? 'lg:grid-cols-4' : 'lg:grid-cols-6'} gap-2`}>
                   {group(k).items.map(i => <Tile key={i.symbol} item={i} />)}
                 </div>
               </div>
