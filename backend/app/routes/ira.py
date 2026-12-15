@@ -2,6 +2,7 @@
 IRA Portfolio Manager routes.
 
 GET  /api/ira/status      config + connection state + holdings snapshot
+GET  /api/ira/performance deposit-adjusted return since funding vs VTI and a 50/50 mix
 GET  /api/ira/target      current AI target allocation + drift per holding
 POST /api/ira/rebalance   {execute: bool, force: bool} — plan (and optionally run) a rebalance
 GET  /api/ira/history     past proposals / executions
@@ -35,6 +36,20 @@ def ira_status(current_user: dict = Depends(get_current_user), db: Session = Dep
         logger.error("ira status failed: %s", exc)
         raise HTTPException(502, f"Alpaca IRA error: {str(exc)[:200]}")
     return {"connected": True, "config": cfg, "snapshot": snap}
+
+
+@router.get("/performance")
+def ira_performance_route(current_user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Deposit-adjusted (time-weighted) return of the managed IRA since funding, against VTI and a 50/50 mix."""
+    uid = current_user["id"]
+    _need_creds(db, uid)
+    from .. import ira_performance
+    try:
+        data = ira_performance.get_performance(db, uid)
+    except Exception as exc:
+        logger.error("ira performance failed: %s", exc)
+        raise HTTPException(502, f"Alpaca IRA error: {str(exc)[:200]}")
+    return {"ready": True, **data} if data else {"ready": False}
 
 
 @router.get("/target")
