@@ -3,6 +3,7 @@
  */
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
+import IRAPerformance from './IRAPerformance'
 import {
   fetchIRAStatus, fetchIRATarget, fetchIRAHistory, runIRARebalance,
   fetchIRAPlan, runIRABacktest, setIRAHalt,
@@ -564,6 +565,8 @@ export default function IRAPortfolio() {
       </div>
 
       <HoldingsCard snap={snap} />
+
+      <IRAPerformance />
 
       <div className="card space-y-3">
         <div className="flex items-center justify-between">
