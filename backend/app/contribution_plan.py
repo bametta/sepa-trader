@@ -99,14 +99,16 @@ def split_evenly(total: float, n: int) -> list[float]:
     return [(base + (1 if i < extra else 0)) / 100.0 for i in range(n)]
 
 
-def build_plan(cfg: dict, today: date, year: int, rooms: dict, birth_year: int | None) -> dict:
+def build_plan(cfg: dict, today: date, year: int, rooms: dict, birth_year: int | None,
+               include_today: bool = False) -> dict:
     """`rooms[owner]` = {"prior": room left in year-1 or 0, "current": room left in `year`}. Returns the schedule.
     Catch-up deposits go on the paydays up to `catchup_last_payday` (default: the last payday at least two weeks before
     the April 15 deadline); the plan year's IRA deposits take the paydays after that, through December."""
     anchor = date.fromisoformat(cfg["anchor_payday"])
     period = cfg["period_days"]
     deadline = ic.contribution_deadline(year - 1)
-    upcoming = paydays_between(anchor, period, today + timedelta(days=1), date(year, 12, 31))
+    upcoming = paydays_between(anchor, period, today if include_today else today + timedelta(days=1),
+                               date(year, 12, 31))
     year_paydays = [d for d in upcoming if d.year == year]
 
     # 401(k): percentage of pay per payday, capped by the limit, with the percentage that would just reach the cap
@@ -184,7 +186,7 @@ def _running(vals, start: float = 0.0):
 
 # ── Database glue ────────────────────────────────────────────────────────────
 
-def get_plan(db, uid: int, today: date | None = None) -> dict:
+def get_plan(db, uid: int, today: date | None = None, include_today: bool = False) -> dict:
     today = today or date.today()
     cfg = load_config(db, uid)
     if not cfg:
@@ -198,4 +200,30 @@ def get_plan(db, uid: int, today: date | None = None) -> dict:
                     "current": by[year]["remaining"]}
         if o == "me":
             birth = s["inputs"]["birth_year"]
-    return {"configured": True, "config": cfg, **build_plan(cfg, today, year, rooms, birth)}
+    return {"configured": True, "config": cfg, **build_plan(cfg, today, year, rooms, birth, include_today)}
+
+
+# ── Payday reminder ──────────────────────────────────────────────────────────
+
+def payday_reminder(plan: dict, today: date) -> str | None:
+    """Telegram text for a payday that carries a catch-up deposit; None on other days. `plan` must have been built
+    with include_today so that today's row is present."""
+    if not plan.get("configured"):
+        return None
+    row = next((r for r in plan["rows"] if r["date"] == today.isoformat()), None)
+    if not row or not any(row["catchup"].values()):
+        return None
+    prior, deadline = plan["prior_year"], date.fromisoformat(plan["deadline"])
+    parts = [f"{'you' if o == 'me' else 'her'} ${row['catchup'][o]:,.2f}" for o in OWNERS if row["catchup"][o]]
+    later = [r for r in plan["rows"] if r["date"] > row["date"] and any(r["catchup"].values())]
+    if later:
+        tail = f"{len(later)} more catch-up payday{'s' if len(later) != 1 else ''} after this, the last on {later[-1]['date']}."
+    else:
+        tail = "This is the last scheduled catch-up payday."
+    if today.year == prior:
+        stamp = f"A deposit that posts by Dec 31 counts as {prior} by default; after that, designate {prior} yourself."
+    else:
+        stamp = f"Designate {prior} as the tax year when you deposit (it cannot be changed afterward)."
+    return (f"Payday: {prior} Roth IRA catch-up deposit due — {' and '.join(parts)}. "
+            f"ACH takes several business days, so start it today. {stamp} Record it in the IRA ledger with tax year "
+            f"{prior} once it posts. {tail} Deadline {deadline.isoformat()}.")

@@ -206,6 +206,65 @@ class IraTests(unittest.TestCase):
         self.assertTrue(all(not any(r["ira"].values()) and not any(r["catchup"].values()) for r in p["rows"]))
 
 
+def todays_plan(today):
+    p = cp.build_plan(CFG, today, 2027, ROOMS, 1988, include_today=True)
+    return {"configured": True, **p}
+
+
+class PaydayReminderTests(unittest.TestCase):
+    def test_include_today_puts_todays_payday_in_the_schedule(self):
+        self.assertEqual(plan(today=date(2026, 12, 31))["rows"][0]["date"], "2027-01-14")
+        p = cp.build_plan(CFG, date(2026, 12, 31), 2027, ROOMS, 1988, include_today=True)
+        self.assertEqual(p["rows"][0]["date"], "2026-12-31")
+
+    def test_catch_up_payday_message_has_amounts_year_and_what_is_left(self):
+        today = date(2027, 1, 14)
+        msg = cp.payday_reminder(todays_plan(today), today)
+        self.assertIn("you $", msg)
+        self.assertIn("and her $", msg)
+        self.assertIn("2026", msg)
+        self.assertIn("Designate 2026", msg)                      # after Jan 1 the year must be chosen
+        self.assertIn("5 more catch-up paydays", msg)             # Jan 28, Feb 11, Feb 25, Mar 11, Mar 25
+        self.assertIn("2027-03-25", msg)
+        self.assertIn("2027-04-15", msg)
+
+    def test_the_last_payday_says_so(self):
+        today = date(2027, 3, 25)
+        msg = cp.payday_reminder(todays_plan(today), today)
+        self.assertIn("last scheduled catch-up payday", msg)
+
+    def test_a_december_payday_explains_the_default_year(self):
+        today = date(2026, 12, 31)
+        msg = cp.payday_reminder(todays_plan(today), today)
+        self.assertIn("counts as 2026 by default", msg)
+
+    def test_amounts_match_the_schedule_row(self):
+        today = date(2027, 1, 14)
+        p = todays_plan(today)
+        row = next(r for r in p["rows"] if r["date"] == today.isoformat())
+        msg = cp.payday_reminder(p, today)
+        self.assertIn(f"you ${row['catchup']['me']:,.2f}", msg)
+        self.assertIn(f"her ${row['catchup']['spouse']:,.2f}", msg)
+
+    def test_no_message_on_non_paydays_ira_only_paydays_or_when_nothing_is_open(self):
+        for today in (date(2027, 1, 15), date(2027, 4, 8), date(2027, 4, 22)):    # off day; IRA-only payday; later
+            with self.subTest(today=today):
+                self.assertIsNone(cp.payday_reminder(todays_plan(today), today))
+        none_open = {"me": {"prior": 0.0, "current": 7500.0}, "spouse": {"prior": 0.0, "current": 7500.0}}
+        p = {"configured": True, **cp.build_plan(CFG, date(2027, 1, 14), 2027, none_open, 1988, include_today=True)}
+        self.assertIsNone(cp.payday_reminder(p, date(2027, 1, 14)))
+
+    def test_only_one_person_open_mentions_only_that_person(self):
+        rooms = {"me": {"prior": 3000.0, "current": 7500.0}, "spouse": {"prior": 0.0, "current": 7500.0}}
+        p = {"configured": True, **cp.build_plan(CFG, date(2027, 1, 14), 2027, rooms, 1988, include_today=True)}
+        msg = cp.payday_reminder(p, date(2027, 1, 14))
+        self.assertIn("you $", msg)
+        self.assertNotIn("her $", msg)
+
+    def test_unconfigured_is_silent(self):
+        self.assertIsNone(cp.payday_reminder({"configured": False, "year": 2027}, date(2027, 1, 14)))
+
+
 class GetPlanTests(unittest.TestCase):
     def test_unconfigured(self):
         SETTINGS.clear()
