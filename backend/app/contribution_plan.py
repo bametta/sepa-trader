@@ -206,24 +206,33 @@ def get_plan(db, uid: int, today: date | None = None, include_today: bool = Fals
 # ── Payday reminder ──────────────────────────────────────────────────────────
 
 def payday_reminder(plan: dict, today: date) -> str | None:
-    """Telegram text for a payday that carries a catch-up deposit; None on other days. `plan` must have been built
-    with include_today so that today's row is present."""
+    """Telegram text for a payday that carries a Roth IRA deposit (last year's catch-up, or this year's); None on other
+    days. `plan` must have been built with include_today so that today's row is present."""
     if not plan.get("configured"):
         return None
     row = next((r for r in plan["rows"] if r["date"] == today.isoformat()), None)
-    if not row or not any(row["catchup"].values()):
+    if not row:
         return None
-    prior, deadline = plan["prior_year"], date.fromisoformat(plan["deadline"])
-    parts = [f"{'you' if o == 'me' else 'her'} ${row['catchup'][o]:,.2f}" for o in OWNERS if row["catchup"][o]]
-    later = [r for r in plan["rows"] if r["date"] > row["date"] and any(r["catchup"].values())]
+    kind = "catchup" if any(row["catchup"].values()) else "ira" if any(row["ira"].values()) else None
+    if kind is None:
+        return None
+    deadline = date.fromisoformat(plan["deadline"])
+    year = plan["prior_year"] if kind == "catchup" else plan["year"]
+    parts = [f"{'you' if o == 'me' else 'her'} ${row[kind][o]:,.2f}" for o in OWNERS if row[kind][o]]
+    label = "catch-up " if kind == "catchup" else ""
+    later = [r for r in plan["rows"] if r["date"] > row["date"] and any(r[kind].values())]
     if later:
-        tail = f"{len(later)} more catch-up payday{'s' if len(later) != 1 else ''} after this, the last on {later[-1]['date']}."
+        tail = f"{len(later)} more {label}payday{'s' if len(later) != 1 else ''} after this, the last on {later[-1]['date']}."
     else:
-        tail = "This is the last scheduled catch-up payday."
-    if today.year == prior:
-        stamp = f"A deposit that posts by Dec 31 counts as {prior} by default; after that, designate {prior} yourself."
+        tail = f"This is the last scheduled {label}payday."
+    designate = f"Designate {year} as the tax year when you deposit (it cannot be changed afterward)."
+    if kind == "catchup" and today.year == year:
+        stamp = f"A deposit that posts by Dec 31 counts as {year} by default; after that, designate {year} yourself."
+    elif kind == "ira" and today > deadline:
+        stamp = f"It counts as {year} by default."          # after Apr 15 the prior year is closed
     else:
-        stamp = f"Designate {prior} as the tax year when you deposit (it cannot be changed afterward)."
-    return (f"Payday: {prior} Roth IRA catch-up deposit due — {' and '.join(parts)}. "
+        stamp = designate                                    # Jan 1 - Apr 15: the year must be chosen
+    end = f" Deadline {deadline.isoformat()}." if kind == "catchup" else ""
+    return (f"Payday: {year} Roth IRA {label}deposit due — {' and '.join(parts)}. "
             f"ACH takes several business days, so start it today. {stamp} Record it in the IRA ledger with tax year "
-            f"{prior} once it posts. {tail} Deadline {deadline.isoformat()}.")
+            f"{year} once it posts. {tail}{end}")
