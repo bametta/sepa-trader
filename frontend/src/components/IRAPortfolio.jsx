@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import { useQuery, useMutation, useQueryClient } from 'react-query'
 import IRAPerformance from './IRAPerformance'
+import ContributionPlan from './ContributionPlan'
 import {
   fetchIRAStatus, fetchIRATarget, fetchIRAHistory, runIRARebalance,
   fetchIRAPlan, runIRABacktest, setIRAHalt,
@@ -666,6 +667,7 @@ export default function IRAPortfolio() {
       </div>
 
       <PlanCard plan={plan.data} />
+      <ContributionPlan />
       <ContributionsCard />
       <BacktestCard />
 

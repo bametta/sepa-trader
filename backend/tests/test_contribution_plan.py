@@ -1,0 +1,235 @@
+"""Payday-by-payday contribution schedule: payday dates, even splits, 401(k) cap, catch-up window, IRA split."""
+import json
+import types
+import unittest
+from datetime import date
+from unittest.mock import patch
+
+from tests._loader import load, sql_stub
+
+SETTINGS = {}
+fake_db = types.ModuleType("app.database")
+fake_db.get_user_setting = lambda db, k, d="", u=None: SETTINGS.get(k, d)
+fake_db.set_user_setting = lambda db, k, v, u: SETTINGS.__setitem__(k, v)
+fake_data = types.ModuleType("app.ira_data")
+fake_data.EQUITY_BUCKETS, fake_data.REFERENCE = set(), {}
+stubs = {**sql_stub(), "app.database": fake_db, "app.ira_data": fake_data}
+load("savings", stubs)
+ic = load("ira_contributions", stubs)
+cp = load("contribution_plan", stubs)
+
+TODAY = date(2026, 12, 18)
+CFG = {"anchor_payday": "2026-12-31", "period_days": 14, "gross_annual_pay": 130000.0, "k401_pct": 19.0}   # 5,000 a paycheck
+ROOMS = {"me": {"prior": 6000.0, "current": 7500.0}, "spouse": {"prior": 7000.0, "current": 7500.0}}
+
+
+def plan(cfg=None, today=TODAY, rooms=None, year=2027):
+    return cp.build_plan({**CFG, **(cfg or {})}, today, year, rooms or ROOMS, 1988)
+
+
+def in_year(p):
+    return [r for r in p["rows"] if r["date"].startswith(str(p["year"]))]
+
+
+class PaydayTests(unittest.TestCase):
+    def test_biweekly_dates_from_an_anchor(self):
+        got = cp.paydays_between(date(2026, 12, 31), 14, date(2027, 1, 1), date(2027, 2, 28))
+        self.assertEqual([d.isoformat() for d in got],
+                         ["2027-01-14", "2027-01-28", "2027-02-11", "2027-02-25"])
+
+    def test_works_backwards_from_the_anchor_and_includes_endpoints(self):
+        got = cp.paydays_between(date(2026, 12, 31), 14, date(2026, 12, 3), date(2026, 12, 31))
+        self.assertEqual([d.isoformat() for d in got], ["2026-12-03", "2026-12-17", "2026-12-31"])
+
+    def test_empty_range(self):
+        self.assertEqual(cp.paydays_between(date(2026, 12, 31), 14, date(2027, 2, 1), date(2027, 1, 1)), [])
+
+    def test_a_year_has_26_or_27_biweekly_paydays(self):
+        n = len(cp.paydays_between(date(2026, 12, 31), 14, date(2027, 1, 1), date(2027, 12, 31)))
+        self.assertEqual(n, 26)
+        self.assertEqual(len(cp.paydays_between(date(2026, 12, 18), 14, date(2027, 1, 1), date(2027, 12, 31))), 27)
+
+
+class SplitTests(unittest.TestCase):
+    def test_sums_to_the_cent(self):
+        for total, n in ((14065.0, 8), (100.0, 3), (7500.0, 19), (0.05, 3)):
+            parts = cp.split_evenly(total, n)
+            self.assertEqual(len(parts), n)
+            self.assertAlmostEqual(sum(parts), total, places=2)
+            self.assertLessEqual(max(parts) - min(parts), 0.011)
+
+    def test_no_paydays_or_no_amount(self):
+        self.assertEqual(cp.split_evenly(100.0, 0), [])
+        self.assertEqual(cp.split_evenly(0.0, 3), [0.0, 0.0, 0.0])
+
+
+class ConfigTests(unittest.TestCase):
+    def test_accepts_and_cleans(self):
+        out = cp.validate_config({"anchor_payday": "2026-12-31", "gross_annual_pay": "130000", "k401_pct": "12.5"})
+        self.assertEqual(out, {"anchor_payday": "2026-12-31", "period_days": 14, "gross_annual_pay": 130000.0,
+                               "k401_pct": 12.5})
+
+    def test_rejects_bad_values(self):
+        base = {"anchor_payday": "2026-12-31", "gross_annual_pay": 100000, "k401_pct": 10}
+        for bad in ({"anchor_payday": "soon"}, {"period_days": 10}, {"gross_annual_pay": 0}, {"gross_annual_pay": -5},
+                    {"k401_pct": 101}, {"k401_pct": -1}, {"year": 1999}, {"catchup_last_payday": "x"}):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                cp.validate_config({**base, **bad})
+
+    def test_round_trip_through_the_setting(self):
+        SETTINGS.clear()
+        cp.save_config(types.SimpleNamespace(commit=lambda: None), 1, CFG)
+        self.assertEqual(cp.load_config(None, 1)["gross_annual_pay"], 130000.0)
+        SETTINGS[cp.SETTING_KEY] = "not json"
+        self.assertIsNone(cp.load_config(None, 1))
+        SETTINGS.clear()
+        self.assertIsNone(cp.load_config(None, 1))
+
+
+class K401Tests(unittest.TestCase):
+    def test_a_percentage_under_the_limit_is_flat_per_payday(self):
+        p = plan()
+        k = p["k401"]
+        self.assertEqual((k["limit"], k["per_payday"], k["paydays_in_year"]), (25500.0, 950.0, 26))
+        self.assertEqual(k["year_total"], 24700.0)
+        self.assertNotIn("warning", k)
+        self.assertIn("note", k)                                   # $800 of the limit unused
+        self.assertEqual({r["k401"] for r in in_year(p)}, {950.0})
+        self.assertIsNone(k["reaches_cap_on"])
+
+    def test_a_percentage_over_the_limit_stops_at_the_cap_and_warns(self):
+        p = plan({"k401_pct": 20.0})
+        rows = in_year(p)
+        amounts = [r["k401"] for r in rows]
+        self.assertEqual(len(amounts), 26)
+        self.assertEqual(sum(amounts), 25500.0)
+        self.assertEqual(amounts[24:], [1000.0, 500.0])
+        self.assertIn("warning", p["k401"])
+        self.assertEqual(p["k401"]["reaches_cap_on"], rows[25]["date"])
+
+    def test_the_exact_percentage_fits_without_a_warning(self):
+        p = plan({"k401_pct": 19.6154})                           # 25,500 over 26 paychecks, give or take a cent
+        self.assertNotIn("warning", p["k401"])
+        self.assertAlmostEqual(sum(r["k401"] for r in in_year(p)), 25500.0, delta=1.0)
+        self.assertAlmostEqual(p["k401"]["pct_to_max"], 19.615, places=2)
+
+    def test_a_27_paycheck_year_lowers_the_percentage_that_fits(self):
+        p = plan({"anchor_payday": "2026-12-18"}, today=date(2026, 12, 10))
+        self.assertEqual(p["k401"]["paydays_in_year"], 27)
+        self.assertAlmostEqual(p["k401"]["pct_to_max"], 25500 / (5000 * 27) * 100, places=2)
+
+    def test_mid_year_remaining_paychecks_respect_what_is_already_deferred(self):
+        p = plan({"k401_pct": 20.0}, today=date(2027, 6, 30), rooms={})
+        # 12 paydays have passed (Jan 14 - Jun 17) at $1,000 each, so only $13,500 of the limit is left for 14 more
+        amounts = [r["k401"] for r in p["rows"]]
+        self.assertEqual(len(amounts), 14)
+        self.assertEqual(sum(amounts), 13500.0)
+        self.assertEqual(amounts[-2:], [1000.0, 500.0])
+
+    def test_age_50_adds_the_catch_up(self):
+        p = cp.build_plan(CFG, TODAY, 2027, ROOMS, 1970)
+        self.assertEqual(p["k401"]["limit"], 25500.0 + 8500.0)
+
+
+class CatchUpTests(unittest.TestCase):
+    def test_default_window_ends_two_weeks_before_the_deadline(self):
+        c = plan()["catchup"]
+        self.assertEqual((c["paydays"], c["last_payday"]), (7, "2027-03-25"))     # Dec 31 ... Mar 25; Apr 8 is too close
+
+    def test_a_later_window_can_use_the_payday_just_before_the_deadline(self):
+        c = plan({"catchup_last_payday": "2027-04-08"})["catchup"]
+        self.assertEqual((c["paydays"], c["last_payday"]), (8, "2027-04-08"))
+        self.assertAlmostEqual(c["per_payday"]["me"] + c["per_payday"]["spouse"], 13000.0 / 8, delta=0.02)
+
+    def test_amounts_sum_to_the_room_and_stop_at_the_window(self):
+        p = plan()
+        rows = p["rows"]
+        me = [r["catchup"]["me"] for r in rows]
+        sp = [r["catchup"]["spouse"] for r in rows]
+        self.assertAlmostEqual(sum(me), 6000.0, places=2)
+        self.assertAlmostEqual(sum(sp), 7000.0, places=2)
+        self.assertEqual(sum(1 for a in me if a), p["catchup"]["paydays"])
+        last = p["catchup"]["last_payday"]
+        self.assertTrue(all(not r["catchup"]["me"] for r in rows if r["date"] > last))
+
+    def test_explicit_last_payday_is_honoured_but_never_past_the_deadline(self):
+        p = plan({"catchup_last_payday": "2027-02-25"})
+        self.assertEqual(p["catchup"]["last_payday"], "2027-02-25")
+        self.assertEqual(p["catchup"]["paydays"], 5)
+        p = plan({"catchup_last_payday": "2027-09-01"})
+        self.assertLessEqual(p["catchup"]["last_payday"], "2027-04-15")
+
+    def test_includes_a_payday_before_year_end_for_the_prior_year(self):
+        p = plan()
+        self.assertEqual(p["rows"][0]["date"], "2026-12-31")
+        self.assertGreater(p["rows"][0]["catchup"]["me"], 0)
+        self.assertEqual(p["rows"][0]["k401"], 0.0)                # 2026's paychecks are not 2027 deferrals
+
+    def test_after_the_deadline_there_is_no_catch_up_and_no_warning_about_it(self):
+        p = plan(today=date(2027, 5, 1), rooms={"me": {"prior": 0.0, "current": 7500.0}, "spouse": {"prior": 0.0, "current": 7500.0}})
+        self.assertEqual(p["catchup"]["paydays"], 0)
+        self.assertEqual(p["warnings"], [])
+
+    def test_room_left_with_no_paydays_before_the_deadline_is_flagged(self):
+        p = plan(today=date(2027, 4, 10))
+        self.assertEqual(p["catchup"]["paydays"], 0)
+        self.assertEqual(len(p["warnings"]), 2)
+
+
+class IraTests(unittest.TestCase):
+    def test_ira_deposits_start_after_the_catch_up_and_fill_the_year(self):
+        p = plan()
+        rows = p["rows"]
+        first = p["ira"]["first_payday"]
+        self.assertGreater(first, p["catchup"]["last_payday"])
+        for o, room in (("me", 7500.0), ("spouse", 7500.0)):
+            self.assertAlmostEqual(sum(r["ira"][o] for r in rows), room, places=2)
+        self.assertTrue(all(not r["ira"]["me"] for r in rows if r["date"] < first))
+        self.assertTrue(all(r["ira"]["me"] for r in rows if r["date"] >= first))
+
+    def test_catch_up_and_ira_never_share_a_payday(self):
+        for r in plan()["rows"]:
+            self.assertFalse(any(r["catchup"].values()) and any(r["ira"].values()), r["date"])
+
+    def test_row_totals(self):
+        for r in plan()["rows"]:
+            self.assertAlmostEqual(r["total"], r["k401"] + sum(r["catchup"].values()) + sum(r["ira"].values()), places=2)
+
+    def test_recording_a_deposit_lowers_the_remaining_per_payday(self):
+        full = plan()["catchup"]["per_payday"]["me"]
+        part = plan(rooms={**ROOMS, "me": {"prior": 3000.0, "current": 7500.0}})["catchup"]["per_payday"]["me"]
+        self.assertAlmostEqual(part, full / 2, delta=0.02)
+
+    def test_no_room_means_nothing_scheduled(self):
+        p = plan(rooms={"me": {"prior": 0.0, "current": 0.0}, "spouse": {"prior": 0.0, "current": 0.0}})
+        self.assertEqual(p["catchup"]["totals"], {"me": 0.0, "spouse": 0.0})
+        self.assertTrue(all(not any(r["ira"].values()) and not any(r["catchup"].values()) for r in p["rows"]))
+
+
+class GetPlanTests(unittest.TestCase):
+    def test_unconfigured(self):
+        SETTINGS.clear()
+        self.assertEqual(cp.get_plan(None, 1, TODAY), {"configured": False, "year": 2027})
+
+    def test_default_year_rolls_over_in_november(self):
+        self.assertEqual(cp.default_year(date(2026, 10, 31)), 2026)
+        self.assertEqual(cp.default_year(date(2026, 11, 1)), 2027)
+        self.assertEqual(cp.default_year(date(2027, 3, 1)), 2027)
+
+    def test_reads_the_remaining_room_from_the_ledger(self):
+        SETTINGS[cp.SETTING_KEY] = json.dumps(CFG)
+
+        def fake_summary(db, uid, today, owner="me", extra_years=()):
+            left = {"me": {2026: 6565.0, 2027: 7500.0}, "spouse": {2026: 7500.0, 2027: 7500.0}}[owner]
+            return {"years": [{"year": y, "remaining": left[y]} for y in extra_years],
+                    "inputs": {"birth_year": 1988}}
+        with patch.object(cp.ic, "summary", fake_summary):
+            out = cp.get_plan(None, 1, TODAY)
+        SETTINGS.clear()
+        self.assertTrue(out["configured"])
+        self.assertEqual(out["catchup"]["totals"], {"me": 6565.0, "spouse": 7500.0})
+        self.assertEqual(out["ira"]["totals"], {"me": 7500.0, "spouse": 7500.0})
+
+
+if __name__ == "__main__":
+    unittest.main()
