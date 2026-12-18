@@ -781,6 +781,29 @@ async def _contribution_payday_reminder_job():
     await asyncio.get_running_loop().run_in_executor(None, _contribution_payday_reminders)
 
 
+def _date_reminders() -> None:
+    """Daily: send each user's one-off reminders that are dated today."""
+    from . import date_reminders
+    from . import telegram_alerts as tg
+    today = datetime.now(_ET).date()
+    db = SessionLocal()
+    try:
+        uids = [r[0] for r in db.execute(text(
+            "SELECT DISTINCT user_id FROM user_settings WHERE key = :k"), {"k": date_reminders.SETTING_KEY}).fetchall()]
+        for uid in uids:
+            try:
+                for msg in date_reminders.due_today(date_reminders.load(db, uid), today):
+                    tg.send_sync("Reminder: " + msg, level="INFO")
+            except Exception as exc:
+                logger.error("date reminders uid=%s failed: %s", uid, exc)
+    finally:
+        db.close()
+
+
+async def _date_reminder_job():
+    await asyncio.get_running_loop().run_in_executor(None, _date_reminders)
+
+
 def _savings_update_reminders() -> None:
     """Quarterly: ask users who track savings accounts by hand to refresh them."""
     from . import savings
@@ -1418,6 +1441,14 @@ def start_scheduler():
         _contribution_payday_reminder_job,
         CronTrigger(hour=9, minute=20, timezone="America/New_York"),
         id="contribution_payday_reminder",
+        replace_existing=True,
+    )
+
+    # One-off dated reminders (user setting `date_reminders`): daily 9:25 AM ET.
+    scheduler.add_job(
+        _date_reminder_job,
+        CronTrigger(hour=9, minute=25, timezone="America/New_York"),
+        id="date_reminders",
         replace_existing=True,
     )
 
