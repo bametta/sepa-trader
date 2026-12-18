@@ -757,6 +757,30 @@ async def _ira_deadline_nudge_job():
     await asyncio.get_running_loop().run_in_executor(None, _ira_deadline_nudges)
 
 
+def _contribution_payday_reminders() -> None:
+    """Daily: on a payday that carries a Roth IRA catch-up deposit, send the amounts (once; skips other days)."""
+    from . import contribution_plan
+    from . import telegram_alerts as tg
+    today = datetime.now(_ET).date()
+    db = SessionLocal()
+    try:
+        uids = [r[0] for r in db.execute(text(
+            "SELECT DISTINCT user_id FROM user_settings WHERE key = :k"), {"k": contribution_plan.SETTING_KEY}).fetchall()]
+        for uid in uids:
+            try:
+                msg = contribution_plan.payday_reminder(contribution_plan.get_plan(db, uid, today, include_today=True), today)
+                if msg:
+                    tg.send_sync(msg, level="INFO")
+            except Exception as exc:
+                logger.error("contribution payday reminder uid=%s failed: %s", uid, exc)
+    finally:
+        db.close()
+
+
+async def _contribution_payday_reminder_job():
+    await asyncio.get_running_loop().run_in_executor(None, _contribution_payday_reminders)
+
+
 def _savings_update_reminders() -> None:
     """Quarterly: ask users who track savings accounts by hand to refresh them."""
     from . import savings
@@ -1386,6 +1410,14 @@ def start_scheduler():
         _ira_deadline_nudge_job,
         CronTrigger(hour=9, minute=10, timezone="America/New_York"),
         id="ira_deadline_nudge",
+        replace_existing=True,
+    )
+
+    # Payday reminder for the Roth IRA catch-up deposits: daily 9:20 AM ET, acts only on paydays with an amount due.
+    scheduler.add_job(
+        _contribution_payday_reminder_job,
+        CronTrigger(hour=9, minute=20, timezone="America/New_York"),
+        id="contribution_payday_reminder",
         replace_existing=True,
     )
 
