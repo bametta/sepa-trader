@@ -243,6 +243,33 @@ def ira_delete_contribution(cid: int, current_user: dict = Depends(get_current_u
     return ic.summary(db, uid, owner=owner)
 
 
+class PlanConfigBody(BaseModel):
+    anchor_payday: str                 # any one real payday; the rest follow on the cadence
+    period_days: int = 14
+    gross_annual_pay: float
+    k401_pct: float = 0
+    year: int | None = None
+    catchup_last_payday: str | None = None
+
+
+@router.get("/contribution-plan")
+def ira_contribution_plan(current_user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
+    """Payday-by-payday 401(k) / catch-up / Roth IRA schedule for the plan year."""
+    from .. import contribution_plan as cp
+    return cp.get_plan(db, current_user["id"])
+
+
+@router.put("/contribution-plan")
+def ira_save_contribution_plan(body: PlanConfigBody, current_user: dict = Depends(get_current_user),
+                               db: Session = Depends(get_db)):
+    from .. import contribution_plan as cp
+    try:
+        cp.save_config(db, current_user["id"], body.model_dump(exclude_none=True))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return cp.get_plan(db, current_user["id"])
+
+
 @router.get("/stress/historical")
 def ira_stress_historical(current_user: dict = Depends(get_current_user), db: Session = Depends(get_db)):
     """Replay real 1996+ return sequences against the plan (needs market data; cached 24h)."""

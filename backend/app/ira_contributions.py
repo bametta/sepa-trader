@@ -202,7 +202,7 @@ def list_contributions(db, uid: int, owner: str = "me") -> list[dict]:
             for r in rows]
 
 
-def summary(db, uid: int, today: date | None = None, owner: str = "me") -> dict:
+def summary(db, uid: int, today: date | None = None, owner: str = "me", extra_years: tuple = ()) -> dict:
     """The IRA ledger and room left for one person. Income and filing status are shared (joint return); the age used
     for the catch-up comes from the owner: 'ira_birth_year' for you, 'spouse_birth_year' for a spouse."""
     today = today or date.today()
@@ -222,7 +222,7 @@ def summary(db, uid: int, today: date | None = None, owner: str = "me") -> dict:
     by_year: dict[int, float] = {}
     for c in ledger:
         by_year[c["tax_year"]] = by_year.get(c["tax_year"], 0.0) + c["amount"]
-    years = sorted(set(open_tax_years(today)) | set(by_year), reverse=True)
+    years = sorted(set(open_tax_years(today)) | set(by_year) | set(extra_years), reverse=True)
     return {
         "today": today.isoformat(),
         "max_every_year": (g("ira_contribute_max") or "").lower() == "true",
