@@ -157,7 +157,9 @@ def retirement_need(spend: float, va: float, ss: float, other: float, claim_age:
 
 # 401(k) employee elective-deferral limits (from memory; verify at irs.gov each year):
 # year -> (base, catch-up at 50+, catch-up at 60-63 which replaces the 50+ amount)
-DEFERRAL_LIMITS = {2025: (23500.0, 7500.0, 11250.0), 2026: (24500.0, 8000.0, 11250.0)}
+# year -> (employee deferral, age-50 catch-up, ages 60-63 catch-up). 2027 per IRS release IR-2026-136 (Nov 12, 2026).
+DEFERRAL_LIMITS = {2025: (23500.0, 7500.0, 11250.0), 2026: (24500.0, 8000.0, 11250.0),
+                   2027: (25500.0, 8500.0, 11750.0)}
 K401_TYPES = ("401k", "roth_401k")
 
 

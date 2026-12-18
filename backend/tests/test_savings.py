@@ -237,6 +237,12 @@ class DeferralTests(unittest.TestCase):
         self.assertEqual(sv.deferral_limit(2026, 1960)["limit"], 24500 + 8000)         # 66: back to regular
         self.assertTrue(sv.deferral_limit(2031, 1990)["estimated"])
 
+    def test_2027_limits(self):
+        self.assertEqual(sv.deferral_limit(2027, 1990)["limit"], 25500)
+        self.assertEqual(sv.deferral_limit(2027, 1976)["limit"], 25500 + 8500)         # 51
+        self.assertEqual(sv.deferral_limit(2027, 1965)["limit"], 25500 + 11750)        # 62: super catch-up
+        self.assertFalse(sv.deferral_limit(2027, 1990)["estimated"])
+
     def summary(self, accounts, birth=1988):
         return sv.build_summary(accounts, {}, TODAY, birth_year=birth)
 

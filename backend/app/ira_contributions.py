@@ -16,10 +16,11 @@ from sqlalchemy import text
 from .database import get_user_setting
 
 # tax year -> (base limit, age-50 catch-up)
-LIMITS = {2025: (7000.0, 1000.0), 2026: (7500.0, 1100.0)}
-# tax year -> filing status -> (phase-out start, phase-out end) of MAGI
+LIMITS = {2025: (7000.0, 1000.0), 2026: (7500.0, 1100.0), 2027: (7500.0, 1100.0)}
+# tax year -> filing status -> (phase-out start, phase-out end) of MAGI. 2027 per IRS IR-2026-136 (Nov 12, 2026).
 PHASEOUT = {2025: {"single": (150000.0, 165000.0), "joint": (236000.0, 246000.0)},
-            2026: {"single": (153000.0, 168000.0), "joint": (242000.0, 252000.0)}}
+            2026: {"single": (153000.0, 168000.0), "joint": (242000.0, 252000.0)},
+            2027: {"single": (158000.0, 173000.0), "joint": (250000.0, 260000.0)}}
 DEADLINE_MONTH_DAY = (4, 15)
 EXCISE_RATE = 0.06
 VERIFY_NOTE = "IRS limits and income phase-outs are approximate; confirm current figures at irs.gov."

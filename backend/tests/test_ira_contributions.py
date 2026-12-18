@@ -65,6 +65,19 @@ class LimitTests(unittest.TestCase):
         self.assertFalse(ic.limit_for(2026, 1990)["estimated"])
 
 
+class Limits2027Tests(unittest.TestCase):
+    def test_roth_ira_limit_unchanged_and_not_estimated(self):
+        lim = ic.limit_for(2027, 1988)
+        self.assertEqual((lim["limit"], lim["estimated"]), (7500, False))
+        self.assertEqual(ic.limit_for(2027, 1976)["limit"], 7500 + 1100)
+
+    def test_joint_phase_out_moved_up(self):
+        self.assertEqual(ic.phaseout_limit(7500.0, 250000.0, "joint", 2027)[0], 7500.0)     # at the start: full
+        self.assertEqual(ic.phaseout_limit(7500.0, 255000.0, "joint", 2027)[0], 3750.0)     # halfway
+        self.assertEqual(ic.phaseout_limit(7500.0, 260000.0, "joint", 2027)[0], 0.0)
+        self.assertEqual(ic.phaseout_limit(7500.0, 165500.0, "single", 2027)[0], 3750.0)
+
+
 class PhaseOutTests(unittest.TestCase):
     def test_below_start_full_limit(self):
         self.assertEqual(ic.phaseout_limit(7500, 100000, "single", 2026)[0], 7500)
