@@ -246,13 +246,42 @@ class PaydayReminderTests(unittest.TestCase):
         self.assertIn(f"you ${row['catchup']['me']:,.2f}", msg)
         self.assertIn(f"her ${row['catchup']['spouse']:,.2f}", msg)
 
-    def test_no_message_on_non_paydays_ira_only_paydays_or_when_nothing_is_open(self):
-        for today in (date(2027, 1, 15), date(2027, 4, 8), date(2027, 4, 22)):    # off day; IRA-only payday; later
-            with self.subTest(today=today):
-                self.assertIsNone(cp.payday_reminder(todays_plan(today), today))
-        none_open = {"me": {"prior": 0.0, "current": 7500.0}, "spouse": {"prior": 0.0, "current": 7500.0}}
-        p = {"configured": True, **cp.build_plan(CFG, date(2027, 1, 14), 2027, none_open, 1988, include_today=True)}
+    def test_no_message_on_non_paydays_or_when_nothing_is_open(self):
+        self.assertIsNone(cp.payday_reminder(todays_plan(date(2027, 1, 15)), date(2027, 1, 15)))       # not a payday
+        none_open = {"me": {"prior": 0.0, "current": 0.0}, "spouse": {"prior": 0.0, "current": 0.0}}
+        for today in (date(2027, 1, 14), date(2027, 4, 22)):
+            p = {"configured": True, **cp.build_plan(CFG, today, 2027, none_open, 1988, include_today=True)}
+            self.assertIsNone(cp.payday_reminder(p, today))
+
+    def test_catch_up_paydays_stop_when_the_catch_up_room_is_filled_but_ira_paydays_still_send(self):
+        rooms = {"me": {"prior": 0.0, "current": 7500.0}, "spouse": {"prior": 0.0, "current": 7500.0}}
+        p = {"configured": True, **cp.build_plan(CFG, date(2027, 1, 14), 2027, rooms, 1988, include_today=True)}
         self.assertIsNone(cp.payday_reminder(p, date(2027, 1, 14)))
+        later = {"configured": True, **cp.build_plan(CFG, date(2027, 4, 22), 2027, rooms, 1988, include_today=True)}
+        self.assertIn("2027 Roth IRA deposit due", cp.payday_reminder(later, date(2027, 4, 22)))
+
+    def test_ira_payday_message(self):
+        today = date(2027, 4, 22)
+        msg = cp.payday_reminder(todays_plan(today), today)
+        self.assertIn("Payday: 2027 Roth IRA deposit due", msg)
+        self.assertNotIn("catch-up", msg)
+        self.assertIn("you $394.74 and her $394.74", msg)
+        self.assertIn("counts as 2027 by default", msg)
+        self.assertIn("18 more paydays", msg)
+        self.assertIn("2027-12-30", msg)
+        self.assertNotIn("Deadline", msg)
+
+    def test_the_final_ira_payday_says_so(self):
+        today = date(2027, 12, 30)
+        msg = cp.payday_reminder(todays_plan(today), today)
+        self.assertIn("last scheduled payday", msg)
+
+    def test_an_ira_payday_inside_the_april_window_asks_to_designate_the_year(self):
+        cfg = {**CFG, "catchup_last_payday": "2027-01-14"}                          # IRAs start Jan 28
+        p = {"configured": True, **cp.build_plan(cfg, date(2027, 1, 28), 2027, ROOMS, 1988, include_today=True)}
+        msg = cp.payday_reminder(p, date(2027, 1, 28))
+        self.assertIn("Roth IRA deposit due", msg)
+        self.assertIn("Designate 2027", msg)
 
     def test_only_one_person_open_mentions_only_that_person(self):
         rooms = {"me": {"prior": 3000.0, "current": 7500.0}, "spouse": {"prior": 0.0, "current": 7500.0}}
