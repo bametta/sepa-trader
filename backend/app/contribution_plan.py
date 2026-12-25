@@ -50,6 +50,8 @@ def validate_config(raw: dict) -> dict:
         if not (2026 <= year <= 2100):
             raise ValueError("year must be between 2026 and 2100")
         out["year"] = year
+    if raw.get("spouse_catchup") is not None:
+        out["spouse_catchup"] = bool(raw["spouse_catchup"])
     if raw.get("catchup_last_payday"):
         try:
             out["catchup_last_payday"] = date.fromisoformat(str(raw["catchup_last_payday"])).isoformat()
@@ -140,21 +142,33 @@ def build_plan(cfg: dict, today: date, year: int, rooms: dict, birth_year: int |
     # catch-up window
     last = date.fromisoformat(cfg["catchup_last_payday"]) if cfg.get("catchup_last_payday") else deadline - timedelta(days=BUFFER_DAYS)
     last = min(last, deadline)
-    catch_days = [d for d in upcoming if d <= last] if today <= deadline else []
-    ira_days = [d for d in year_paydays if d > last]
+    window = [d for d in upcoming if d <= last] if today <= deadline else []
+    after_window = [d for d in year_paydays if d > last]
     out_rows = {d: {"date": d.isoformat(), "k401": 0.0, "catchup": {o: 0.0 for o in OWNERS},
                     "ira": {o: 0.0 for o in OWNERS}} for d in upcoming}
     for d, a in zip(year_paydays, k_amounts):
         out_rows[d]["k401"] = a
-    totals = {"catchup": {}, "ira": {}}
+    totals, by_owner, skipped = {"catchup": {}, "ira": {}}, {}, {}
     for o in OWNERS:
         prior, cur = rooms.get(o, {}).get("prior", 0.0), rooms.get(o, {}).get("current", 0.0)
-        for d, a in zip(catch_days, split_evenly(prior, len(catch_days))):
+        if o == "spouse" and not cfg.get("spouse_catchup", True) and prior > 0:
+            skipped[o] = round(prior, 2)                 # left unfilled on purpose; her IRA starts with the year
+            prior = 0.0
+        has_catchup = prior > 0 and bool(window)
+        # an owner with a catch-up to do starts the plan-year IRA after the window; otherwise it starts right away
+        o_days = after_window if has_catchup else year_paydays
+        for d, a in zip(window, split_evenly(prior, len(window)) if has_catchup else []):
             out_rows[d]["catchup"][o] = a
-        for d, a in zip(ira_days, split_evenly(cur, len(ira_days))):
+        for d, a in zip(o_days, split_evenly(cur, len(o_days))):
             out_rows[d]["ira"][o] = a
-        totals["catchup"][o] = round(prior if catch_days else 0.0, 2)
-        totals["ira"][o] = round(cur if ira_days else 0.0, 2)
+        totals["catchup"][o] = round(prior if has_catchup else 0.0, 2)
+        totals["ira"][o] = round(cur if o_days else 0.0, 2)
+        by_owner[o] = {"catchup_total": totals["catchup"][o], "ira_total": totals["ira"][o],
+                       "ira_paydays": len(o_days) if cur > 0 else 0,
+                       "ira_first_payday": o_days[0].isoformat() if o_days and cur > 0 else None,
+                       "ira_per_payday": out_rows[o_days[0]]["ira"][o] if o_days and cur > 0 else 0.0}
+    catch_days = [d for d in window if any(out_rows[d]["catchup"].values())]
+    ira_days = [d for d in upcoming if any(out_rows[d]["ira"].values())]
     rows = []
     for d in upcoming:
         r = out_rows[d]
@@ -164,16 +178,16 @@ def build_plan(cfg: dict, today: date, year: int, rooms: dict, birth_year: int |
     warnings = []
     for o in OWNERS:
         prior = rooms.get(o, {}).get("prior", 0.0)
-        if prior > 0 and not catch_days:
+        if prior > 0 and o not in skipped and not catch_days:
             warnings.append(f"No paydays left before the {deadline.isoformat()} deadline for the {year - 1} catch-up "
                             f"({'yours' if o == 'me' else 'hers'}: ${prior:,.2f} open).")
     first_ira = ira_days[0].isoformat() if ira_days else None
     return {"year": year, "prior_year": year - 1, "deadline": deadline.isoformat(), "k401": k401, "rows": rows,
             "catchup": {"paydays": len(catch_days), "last_payday": catch_days[-1].isoformat() if catch_days else None,
-                        "totals": totals["catchup"],
+                        "totals": totals["catchup"], "skipped": skipped,
                         "per_payday": {o: (out_rows[catch_days[0]]["catchup"][o] if catch_days else 0.0) for o in OWNERS}},
             "ira": {"paydays": len(ira_days), "first_payday": first_ira, "totals": totals["ira"],
-                    "per_payday": {o: (out_rows[ira_days[0]]["ira"][o] if ira_days else 0.0) for o in OWNERS}},
+                    "per_payday": {o: by_owner[o]["ira_per_payday"] for o in OWNERS}, "by_owner": by_owner},
             "warnings": warnings}
 
 
@@ -213,26 +227,38 @@ def payday_reminder(plan: dict, today: date) -> str | None:
     row = next((r for r in plan["rows"] if r["date"] == today.isoformat()), None)
     if not row:
         return None
-    kind = "catchup" if any(row["catchup"].values()) else "ira" if any(row["ira"].values()) else None
-    if kind is None:
+    kinds = [k for k in ("catchup", "ira") if any(row[k].values())]
+    if not kinds:
         return None
     deadline = date.fromisoformat(plan["deadline"])
-    year = plan["prior_year"] if kind == "catchup" else plan["year"]
-    parts = [f"{'you' if o == 'me' else 'her'} ${row[kind][o]:,.2f}" for o in OWNERS if row[kind][o]]
-    label = "catch-up " if kind == "catchup" else ""
-    later = [r for r in plan["rows"] if r["date"] > row["date"] and any(r[kind].values())]
-    if later:
-        tail = f"{len(later)} more {label}payday{'s' if len(later) != 1 else ''} after this, the last on {later[-1]['date']}."
-    else:
-        tail = f"This is the last scheduled {label}payday."
-    designate = f"Designate {year} as the tax year when you deposit (it cannot be changed afterward)."
-    if kind == "catchup" and today.year == year:
-        stamp = f"A deposit that posts by Dec 31 counts as {year} by default; after that, designate {year} yourself."
-    elif kind == "ira" and today > deadline:
-        stamp = f"It counts as {year} by default."          # after Apr 15 the prior year is closed
-    else:
-        stamp = designate                                    # Jan 1 - Apr 15: the year must be chosen
-    end = f" Deadline {deadline.isoformat()}." if kind == "catchup" else ""
-    return (f"Payday: {year} Roth IRA {label}deposit due — {' and '.join(parts)}. "
-            f"ACH takes several business days, so start it today. {stamp} Record it in the IRA ledger with tax year "
-            f"{year} once it posts. {tail}{end}")
+
+    def segment(kind):
+        year = plan["prior_year"] if kind == "catchup" else plan["year"]
+        parts = [f"{'you' if o == 'me' else 'her'} ${row[kind][o]:,.2f}" for o in OWNERS if row[kind][o]]
+        label = "catch-up " if kind == "catchup" else ""
+        later = [r for r in plan["rows"] if r["date"] > row["date"] and any(r[kind].values())]
+        if later:
+            tail = (f"{len(later)} more {label}payday{'s' if len(later) != 1 else ''} after this, "
+                    f"the last on {later[-1]['date']}.")
+        else:
+            tail = f"This is the last scheduled {label}payday."
+        if kind == "catchup" and today.year == year:
+            stamp = f"A deposit that posts by Dec 31 counts as {year} by default; after that, designate {year} yourself."
+        elif kind == "ira" and today > deadline:
+            stamp = f"It counts as {year} by default."          # after Apr 15 the prior year is closed
+        else:
+            stamp = f"Designate {year} as the tax year when you deposit (it cannot be changed afterward)."
+        return {"year": year, "parts": parts, "label": label, "tail": tail, "stamp": stamp}
+
+    segs = [segment(k) for k in kinds]
+    end = f" Deadline {deadline.isoformat()}." if "catchup" in kinds else ""
+    if len(segs) == 1:
+        s = segs[0]
+        return (f"Payday: {s['year']} Roth IRA {s['label']}deposit due — {' and '.join(s['parts'])}. "
+                f"ACH takes several business days, so start it today. {s['stamp']} Record it in the IRA ledger with "
+                f"tax year {s['year']} once it posts. {s['tail']}{end}")
+    what = "; ".join(f"{s['year']} {'catch-up' if s['label'] else 'Roth IRA'}: {' and '.join(s['parts'])}" for s in segs)
+    years = " and ".join(str(s["year"]) for s in segs)
+    return (f"Payday: Roth IRA deposits due — {what}. ACH takes several business days, so start them today. "
+            f"{' '.join(s['stamp'] for s in segs)} Record each in the IRA ledger with its tax year ({years}) once it "
+            f"posts. {' '.join(s['tail'] for s in segs)}{end}")
