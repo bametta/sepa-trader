@@ -250,6 +250,7 @@ class PlanConfigBody(BaseModel):
     k401_pct: float = 0
     year: int | None = None
     catchup_last_payday: str | None = None
+    spouse_catchup: bool | None = None     # False: skip her prior-year catch-up; her IRA starts with the plan year
 
 
 @router.get("/contribution-plan")

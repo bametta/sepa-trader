@@ -30,12 +30,14 @@ function ConfigForm({ initial, onSave, saving, error, onCancel }) {
     gross_annual_pay: initial?.gross_annual_pay || '',
     k401_pct: initial?.k401_pct ?? '',
     catchup_last_payday: initial?.catchup_last_payday || '',
+    spouse_catchup: initial?.spouse_catchup ?? true,
   })
   const set = k => e => setF({ ...f, [k]: e.target.value })
   const submit = e => {
     e.preventDefault()
     const body = { anchor_payday: f.anchor_payday, period_days: parseInt(f.period_days, 10),
-                   gross_annual_pay: parseFloat(f.gross_annual_pay), k401_pct: parseFloat(f.k401_pct || 0) }
+                   gross_annual_pay: parseFloat(f.gross_annual_pay), k401_pct: parseFloat(f.k401_pct || 0),
+                   spouse_catchup: f.spouse_catchup }
     if (f.catchup_last_payday) body.catchup_last_payday = f.catchup_last_payday
     onSave(body)
   }
@@ -57,6 +59,10 @@ function ConfigForm({ initial, onSave, saving, error, onCancel }) {
       </label>
       <label className="text-[10px] uppercase tracking-wider text-slate-500">Last catch-up payday (optional)
         <input className="input w-full" type="date" value={f.catchup_last_payday} onChange={set('catchup_last_payday')} />
+      </label>
+      <label className="col-span-2 md:col-span-5 flex items-center gap-2 text-xs text-slate-400">
+        <input type="checkbox" checked={f.spouse_catchup} onChange={e => setF({ ...f, spouse_catchup: e.target.checked })} />
+        Also catch up her prior-year IRA (uncheck to start hers with the new year)
       </label>
       <div className="col-span-2 md:col-span-5 flex items-center gap-2">
         <button className="btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save plan'}</button>
@@ -116,10 +122,13 @@ export default function ContributionPlan() {
               sub={`${usd0(k.year_total)} of ${usd0(k.limit)} limit over ${k.paydays_in_year} paychecks${k.limit_estimated ? ' (limit estimated)' : ''}`} />
         <Tile label={`${d.prior_year} IRA catch-up (by ${day(d.deadline)})`}
               value={catchTotal > 0 ? `${usd(d.catchup.per_payday.me + d.catchup.per_payday.spouse)} / payday` : 'Nothing open'}
-              sub={catchTotal > 0 ? `${usd0(catchTotal)} over ${d.catchup.paydays} paydays, last ${day(d.catchup.last_payday)}` : 'both years are filled or closed'} />
+              sub={[catchTotal > 0 ? `${usd0(catchTotal)} over ${d.catchup.paydays} paydays, last ${day(d.catchup.last_payday)}` : 'nothing open to catch up',
+                    d.catchup.skipped?.spouse ? `her ${usd0(d.catchup.skipped.spouse)} skipped by choice` : null].filter(Boolean).join(' · ')} />
         <Tile label={`${d.year} Roth IRA${hasHer ? 's' : ''}`}
-              value={iraTotal > 0 ? `${usd(d.ira.per_payday.me + d.ira.per_payday.spouse)} / payday` : 'Nothing scheduled'}
-              sub={iraTotal > 0 ? `${usd0(iraTotal)} over ${d.ira.paydays} paydays from ${day(d.ira.first_payday)}` : null} />
+              value={iraTotal > 0 ? `${usd0(iraTotal)} over the year` : 'Nothing scheduled'}
+              sub={iraTotal > 0 ? ['me', 'spouse'].map(o => d.ira.by_owner?.[o]).map((b, i) => (b && b.ira_total > 0)
+                ? `${i === 0 ? 'you' : 'her'} ${usd(b.ira_per_payday)} × ${b.ira_paydays} from ${day(b.ira_first_payday)}` : null)
+                .filter(Boolean).join(' · ') : null} />
       </div>
 
       {k.warning && <div className="text-sm text-amber-400">{k.warning}</div>}

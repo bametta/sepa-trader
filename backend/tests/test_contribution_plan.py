@@ -176,6 +176,56 @@ class CatchUpTests(unittest.TestCase):
         self.assertEqual(len(p["warnings"]), 2)
 
 
+class SkipHerCatchUpTests(unittest.TestCase):
+    """Her prior-year room is left unfilled by choice: his catch-up runs as before, her year IRA starts at once."""
+
+    def p(self):
+        return plan({"spouse_catchup": False})
+
+    def test_her_catch_up_is_dropped_and_reported_as_skipped(self):
+        p = self.p()
+        self.assertEqual(p["catchup"]["totals"]["spouse"], 0.0)
+        self.assertEqual(p["catchup"]["skipped"], {"spouse": 7000.0})
+        self.assertTrue(all(r["catchup"]["spouse"] == 0.0 for r in p["rows"]))
+        self.assertEqual(p["warnings"], [])
+
+    def test_his_catch_up_is_unchanged(self):
+        p, base = self.p(), plan()
+        self.assertEqual(p["catchup"]["totals"]["me"], 6000.0)
+        self.assertEqual([r["catchup"]["me"] for r in p["rows"]], [r["catchup"]["me"] for r in base["rows"]])
+        self.assertEqual(p["catchup"]["last_payday"], base["catchup"]["last_payday"])
+
+    def test_her_year_ira_starts_on_the_first_2027_payday_and_fills_the_year(self):
+        p = self.p()
+        mine = [r for r in p["rows"] if r["ira"]["spouse"]]
+        self.assertEqual(mine[0]["date"], "2027-01-14")
+        self.assertEqual(len(mine), 26)
+        self.assertAlmostEqual(sum(r["ira"]["spouse"] for r in p["rows"]), 7500.0, places=2)
+        self.assertEqual(p["ira"]["by_owner"]["spouse"]["ira_first_payday"], "2027-01-14")
+        self.assertEqual(p["ira"]["by_owner"]["spouse"]["ira_paydays"], 26)
+
+    def test_his_year_ira_still_waits_for_the_end_of_the_catch_up(self):
+        p = self.p()
+        self.assertEqual(p["ira"]["by_owner"]["me"]["ira_first_payday"], "2027-04-08")
+        self.assertAlmostEqual(sum(r["ira"]["me"] for r in p["rows"]), 7500.0, places=2)
+
+    def test_the_same_person_never_has_catch_up_and_year_ira_on_one_payday(self):
+        for r in self.p()["rows"]:
+            for o in ("me", "spouse"):
+                self.assertFalse(r["catchup"][o] and r["ira"][o], (r["date"], o))
+
+    def test_default_still_catches_both_up(self):
+        p = plan()
+        self.assertEqual(p["catchup"]["totals"]["spouse"], 7000.0)
+        self.assertEqual(p["catchup"]["skipped"], {})
+
+    def test_config_flag_round_trips_and_is_optional(self):
+        base = {"anchor_payday": "2026-12-31", "gross_annual_pay": 100000, "k401_pct": 10}
+        self.assertNotIn("spouse_catchup", cp.validate_config(base))
+        self.assertIs(cp.validate_config({**base, "spouse_catchup": False})["spouse_catchup"], False)
+        self.assertIs(cp.validate_config({**base, "spouse_catchup": True})["spouse_catchup"], True)
+
+
 class IraTests(unittest.TestCase):
     def test_ira_deposits_start_after_the_catch_up_and_fill_the_year(self):
         p = plan()
@@ -253,12 +303,13 @@ class PaydayReminderTests(unittest.TestCase):
             p = {"configured": True, **cp.build_plan(CFG, today, 2027, none_open, 1988, include_today=True)}
             self.assertIsNone(cp.payday_reminder(p, today))
 
-    def test_catch_up_paydays_stop_when_the_catch_up_room_is_filled_but_ira_paydays_still_send(self):
+    def test_with_no_catch_up_open_the_year_ira_deposits_start_at_the_first_payday(self):
         rooms = {"me": {"prior": 0.0, "current": 7500.0}, "spouse": {"prior": 0.0, "current": 7500.0}}
         p = {"configured": True, **cp.build_plan(CFG, date(2027, 1, 14), 2027, rooms, 1988, include_today=True)}
-        self.assertIsNone(cp.payday_reminder(p, date(2027, 1, 14)))
-        later = {"configured": True, **cp.build_plan(CFG, date(2027, 4, 22), 2027, rooms, 1988, include_today=True)}
-        self.assertIn("2027 Roth IRA deposit due", cp.payday_reminder(later, date(2027, 4, 22)))
+        msg = cp.payday_reminder(p, date(2027, 1, 14))
+        self.assertIn("2027 Roth IRA deposit due", msg)
+        self.assertNotIn("catch-up", msg)
+        self.assertIn("you $288.47 and her $288.47", msg)             # 7,500 over 26 paydays; first one carries a cent
 
     def test_ira_payday_message(self):
         today = date(2027, 4, 22)
@@ -283,12 +334,27 @@ class PaydayReminderTests(unittest.TestCase):
         self.assertIn("Roth IRA deposit due", msg)
         self.assertIn("Designate 2027", msg)
 
-    def test_only_one_person_open_mentions_only_that_person(self):
+    def test_catch_up_for_one_and_a_year_ira_for_the_other_share_one_combined_message(self):
         rooms = {"me": {"prior": 3000.0, "current": 7500.0}, "spouse": {"prior": 0.0, "current": 7500.0}}
         p = {"configured": True, **cp.build_plan(CFG, date(2027, 1, 14), 2027, rooms, 1988, include_today=True)}
         msg = cp.payday_reminder(p, date(2027, 1, 14))
-        self.assertIn("you $", msg)
-        self.assertNotIn("her $", msg)
+        self.assertIn("2026 catch-up: you $500.00", msg)
+        self.assertIn("2027 Roth IRA: her $288.47", msg)
+        self.assertIn("Designate 2026", msg)
+        self.assertIn("Deadline 2027-04-15", msg)
+
+    def test_combined_message_when_her_catch_up_is_skipped(self):
+        cfg = {**CFG, "spouse_catchup": False}
+        today = date(2026, 12, 31)
+        p = {"configured": True, **cp.build_plan(cfg, today, 2027, ROOMS, 1988, include_today=True)}
+        msg = cp.payday_reminder(p, today)
+        self.assertIn("2026 Roth IRA catch-up deposit due — you $857.15.", msg)     # only him; nothing for her yet
+        self.assertNotIn("her", msg)
+        jan = date(2027, 1, 14)
+        p = {"configured": True, **cp.build_plan(cfg, jan, 2027, ROOMS, 1988, include_today=True)}
+        msg = cp.payday_reminder(p, jan)
+        self.assertIn("2026 catch-up: you $", msg)
+        self.assertIn("2027 Roth IRA: her $288.47", msg)
 
     def test_unconfigured_is_silent(self):
         self.assertIsNone(cp.payday_reminder({"configured": False, "year": 2027}, date(2027, 1, 14)))
